@@ -35,38 +35,13 @@ func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	}
 
 	// Get effective user agent (potentially restored from client hints)
-	ua := p.getEffectiveUserAgent()
+	ua := RestoreUserAgent(p.userAgent, p.clientHints)
 
-	candidates := common.CandidatesForScan(p.factory.entries, p.factory.index, ua, p.factory.mode, scan)
-
-	// Phase 1: try indexed candidates (fast path).
-	if m := p.matchFrom(candidates, ua); m != nil {
-		return m
+	// Keyword hits cannot take priority over earlier matching brands.
+	if p.factory.mode == common.StrictIndex {
+		return p.matchFrom(common.CandidatesForScan(p.factory.entries, p.factory.index, ua, p.factory.mode, scan), ua)
 	}
-
-	// Phase 2: if index was used but produced no match, fall back to full scan.
-	if p.factory.index != nil && p.factory.mode == common.Compatibility {
-		return p.matchFrom(p.factory.entries, ua)
-	}
-
-	return nil
-}
-
-// getEffectiveUserAgent returns the user agent to use for matching.
-// If client hints are present and the UA has the client hints fragment,
-// we restore the device model into the UA for regex matching.
-func (p *Parser) getEffectiveUserAgent() string {
-	if p.clientHints == nil {
-		return p.userAgent
-	}
-
-	// Check if this UA uses client hints format (Android 10+ with "; K")
-	if !HasClientHintsFragment(p.userAgent) {
-		return p.userAgent
-	}
-
-	// Restore device model from client hints into the UA
-	return RestoreUserAgent(p.userAgent, p.clientHints)
+	return p.matchFrom(p.factory.index.FileCandidates(ua, scan), ua)
 }
 
 func (p *Parser) matchFrom(candidates []*Entry, ua string) *Match {
@@ -90,8 +65,8 @@ func (p *Parser) matchEntry(e *Entry, ua string) *Match {
 
 	brand := e.Brand
 	deviceType := e.Device
-	if deviceType == "" {
-		deviceType = "smartphone" // Default device type for mobile
+	if brand == "Unknown" {
+		brand = ""
 	}
 
 	// Brand-level model (when no models array exists).

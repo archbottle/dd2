@@ -905,7 +905,6 @@ var MobileOnlyBrowsers = []string{
 	"S0",
 	"S7",
 	"SA",
-	"SB",
 	"SD",
 	"SG",
 	"SJ",

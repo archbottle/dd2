@@ -23,14 +23,19 @@ type ParserFactory struct {
 // NewParserFactory loads and compiles the mobile regex DB from YAML.
 // This is a large file (~45K lines, ~2000 brands) - loading takes a few seconds.
 func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
-	data, err := regexes.FS.ReadFile("device/mobiles.yml")
+	return NewDeviceFactory("mobiles", opts...)
+}
+
+// NewDeviceFactory loads an ordered Matomo brand/model rule set from the embedded device directory.
+func NewDeviceFactory(name string, opts ...common.FactoryOption) (*ParserFactory, error) {
+	data, err := regexes.FS.ReadFile("device/" + name + ".yml")
 	if err != nil {
 		return nil, fmt.Errorf("reading regexes file: %w", err)
 	}
 
 	entries, err := parseMobilesYAMLOrdered(data)
 	if err != nil {
-		return nil, fmt.Errorf("parsing mobiles YAML: %w", err)
+		return nil, fmt.Errorf("parsing %s YAML: %w", name, err)
 	}
 
 	cfg := common.ApplyFactoryOptions(opts)

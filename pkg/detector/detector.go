@@ -67,9 +67,10 @@ type DeviceDetector struct {
 	mobileAppHintsErr  error
 
 	// Device parser factories
-	hbbtvFactory *hbbtv.ParserFactory
-	hbbtvOnce    sync.Once
-	hbbtvErr     error
+	televisions, shells, players *mobile.ParserFactory
+	hbbtvFactory                 *hbbtv.ParserFactory
+	hbbtvOnce                    sync.Once
+	hbbtvErr                     error
 
 	shelltvFactory *shelltv.ParserFactory
 	shelltvOnce    sync.Once
@@ -253,6 +254,21 @@ func New(opts ...Option) (*DeviceDetector, error) {
 			d.shared.Database = db
 		}
 		d.factoryOpts = append(d.factoryOpts, func(c *common.FactoryConfig) { c.Shared = d.shared })
+	}
+	var err error
+	d.televisions, err = mobile.NewDeviceFactory("televisions", d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
+	d.shells, err = mobile.NewDeviceFactory("shell_tv", d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
+	d.players, err = mobile.NewDeviceFactory("portable_media_player", d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
+	if d.shared != nil {
 		if !d.skipBotDetection || d.shared.Database != nil {
 			d.getBotFactory()
 		}
@@ -472,7 +488,9 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string, scan *comm
 	if hbbtvFactory, err := d.getHbbtvFactory(); err == nil && scan.MayContain(ua, "hbbtv/", "smarttva/") {
 		if match := hbbtvFactory.NewParser(ua).Parse(); match != nil {
 			result.device = DeviceTypeTV
-			// HbbTv parser doesn't extract brand/model in current implementation
+			if m := d.televisions.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan); m != nil {
+				result.brand, result.model = m.Brand, m.Model
+			}
 			return
 		}
 	}
@@ -481,7 +499,9 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string, scan *comm
 	if shelltvFactory, err := d.getShelltvFactory(); err == nil && scan.MayContain(ua, "shell", "tclwebkit") {
 		if match := shelltvFactory.NewParser(ua).Parse(); match != nil {
 			result.device = DeviceTypeTV
-			// ShellTv parser doesn't extract brand/model in current implementation
+			if m := d.shells.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan); m != nil {
+				result.brand, result.model = m.Brand, m.Model
+			}
 			return
 		}
 	}
@@ -526,7 +546,12 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string, scan *comm
 		}
 	}
 
-	// 7. PortableMediaPlayer - TODO: implement when needed
+	// 7. Portable media players take precedence over mobile phones.
+	if m := d.players.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan); m != nil {
+		result.device = DeviceTypeFromString(m.Type)
+		result.brand, result.model = m.Brand, m.Model
+		return
+	}
 
 	// 8. Mobile - handles smartphones, tablets, phablets, feature phones
 	// Skip if this is clearly a desktop browser

@@ -175,7 +175,7 @@ func corpus(t testing.TB, glob string) []sample {
 		var rows []fullParseFixture
 		require.NoError(t, yaml.Unmarshal(data, &rows), path)
 		for _, row := range rows {
-			if row.UserAgent != "" {
+			if row.UserAgent != "" || row.Headers != nil {
 				var hints *clienthints.ClientHints
 				if h, ok := row.Headers.(map[string]any); ok {
 					hints = clienthints.Factory(h)

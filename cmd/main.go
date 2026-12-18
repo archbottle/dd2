@@ -60,7 +60,7 @@ func compatReportMain(args []string) error {
 	format := fs.String("format", "html", "Output format: json or html")
 	outputFile := fs.String("o", "", "Output file path (default: compatibility-report.{format})")
 	inputFile := fs.String("input", "", "Input JSON file (for HTML generation without re-running tests)")
-	includeFull := fs.Bool("full", false, "Include full parse integration test (slow, 36K+ tests)")
+	includeFull := fs.Bool("full", false, "Include full parse integration test (37K+ tests)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -139,7 +139,7 @@ func sampleFullMain(args []string) error {
 	indexOnly := fs.Bool("index-only", false, "Use index-only mode (no full scan fallback)")
 	re2Only := fs.Bool("re2-only", false, "Use RE2-only mode (skip patterns that can't compile with RE2)")
 	metricsFile := fs.String("metrics", "", "Output metrics to JSON file (compatibility, memory, runtime)")
-	clientParserGating := fs.String("client-parser-gating", "full", "Client parser gating mode: full, exact-only, off")
+	clientParserGating := fs.String("client-parser-gating", "exact-only", "Client parser gating mode: full, exact-only, off")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -286,7 +286,7 @@ func serveMain(args []string) error {
 	path := fs.String("path", "/detect", "HTTP path for detection endpoint")
 	indexOnly := fs.Bool("index-only", false, "Use index-only mode (no full scan fallback)")
 	re2Only := fs.Bool("re2-only", false, "Use RE2-only mode (skip patterns that can't compile with RE2)")
-	clientParserGating := fs.String("client-parser-gating", "full", "Client parser gating mode: full, exact-only, off")
+	clientParserGating := fs.String("client-parser-gating", "exact-only", "Client parser gating mode: full, exact-only, off")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

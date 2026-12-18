@@ -1,13 +1,14 @@
 # dd2
 
-Go rewrite of the Matomo's device detector library shipped as submodule in `php/`. Parses a User-Agent (plus optional Client Hints) into bot/client/OS/device/brand/model with ~95% compatibility with the PHP library.
+Go implementation of Matomo Device Detector, pinned in the `php/` submodule. Parses a User-Agent and optional Client Hints into bot, client, OS, device, brand and model information.
 
 ### How does it work?
 
-Quite slow. Uses the dclark/regexp2 package for regexes, which is a PCRE-capable regex engine, required to be compatible with the PHP library. On top of that it uses some optimizations - it uses the RE2 regex engine for the regexes that can be compiled by it, and it uses a keyword index for fast candidate selection, not much helps unfortunately. If you need it to work quicker:
+For high throughput, create one detector with `detector.New(detector.WithGeneratedMatcher())` and reuse it. The generated matcher filters rules in a shared scan before verifying candidates with Go's regexp engine or regexp2. It does not cache detection results.
 
-- use `WithIndexOnly()` to only use the keyword index for candidate selection (no full-scan on all regexes). ~4x Faster; drops coverage to ~82%.
-- use cache - the library doesn't have it, so bring your own - ristretto is a good choice.
+The generated matcher agreed with the pinned PHP library on all 37,628 integration fixtures (v1.2.0: 35,647). This compares detection fields, treating missing and empty values alike. It measures compatibility on that corpus, not accuracy on arbitrary traffic.
+
+On a Linux ARM64 benchmark pinned to one CPU, mean CPU time per detection was 225 µs with the generated matcher versus 5,762 µs with v1.2.0. These are medians of three warmed, uncached passes over the same 1,200 distinct user agents sampled from the integration fixtures. Client Hints were prepared outside the timed loop.
 
 ### License
 
@@ -89,7 +90,8 @@ Passed to `detector.New(...)`:
 - **`detector.WithSkipBotDetection()`**: do not run bot detection.
 - **`detector.WithDiscardBotInformation()`**: bot detection becomes a boolean check; detailed bot info is dropped.
 - **`detector.WithRe2Only()`**: only use RE2-compatible patterns. For experimenting only, drops coverage to 5%.
-- **`detector.WithIndexOnly()`**: only use the keyword index for candidate selection (no full-scan fallback). ~4x Faster; drops coverage to ~82%.
+- **`detector.WithIndexOnly()`**: use keyword-only candidate selection where supported. This can miss matches.
+- **`detector.WithClientParserGating(...)`**: defaults to `ClientParserGatingExactOnly`. `ClientParserGatingFull` also skips parsers based on keywords and can miss clients.
 - **`detector.WithFactoryOptions(...)`**: pass `pkg/common` factory options through to all parser factories.
 
 ### Experimental generated matcher
@@ -101,7 +103,9 @@ After changing the YAML rules or compiler, regenerate and commit `pkg/detector/m
 ```bash
 go generate ./pkg/detector
 go test ./pkg/detector -run '^TestCompiledParity$'
-# Additional comparisons with the pinned php submodule initialized:
+# Check detection fields against Matomo's expected outputs, then compare Go variants:
+git submodule update --init php
+go test ./pkg/detector -run '^TestParse$' -count=1
 DD2_MATOMO=1 go test ./pkg/detector -run '^TestMatomoParity$' -timeout 30m
 ```
 
@@ -145,7 +149,7 @@ go run ./cmd -format html -o compatibility-report.html
 # JSON report
 go run ./cmd -format json -o compatibility-report.json
 
-# Include the big full-parse test (~36K+ cases). Slow.
+# Include all integration fixtures, using the generated matcher.
 go run ./cmd -full -format html
 
 # Generate HTML from an existing JSON file (no re-run)

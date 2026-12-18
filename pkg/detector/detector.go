@@ -240,7 +240,7 @@ func WithFactoryOptions(opts ...common.FactoryOption) Option {
 
 // New loads parsers lazily unless a shared matcher needs their indexes.
 func New(opts ...Option) (*DeviceDetector, error) {
-	d := &DeviceDetector{clientParserGating: ClientParserGatingFull}
+	d := &DeviceDetector{clientParserGating: ClientParserGatingExactOnly}
 	for _, opt := range opts {
 		opt(d)
 	}

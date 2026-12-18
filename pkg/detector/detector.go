@@ -106,9 +106,9 @@ type DeviceDetector struct {
 	// Factory options to propagate to all parser factories
 	factoryOpts []common.FactoryOption
 	shared      *common.SharedMatcher
-	generated   bool
-	matcherData []byte // precompiled database, see WithMatcherDatabase
-	matcherPath string // database cache file, see WithMatcherFile
+	compileInto *common.Database // set only by CompileDatabase
+	matcherData []byte           // precompiled database, see WithMatcherDatabase
+	matcherPath string           // database cache file, see WithMatcherFile
 }
 
 // Option configures the DeviceDetector.
@@ -208,42 +208,8 @@ func WithClientParserGating(mode ClientParserGatingMode) Option {
 	}
 }
 
-// WithRe2Only sets regex mode to RE2-only for all parser factories.
-func WithRe2Only() Option {
-	return func(d *DeviceDetector) {
-		d.factoryOpts = append(d.factoryOpts, common.WithRe2Only())
-	}
-}
-
-// WithCompiledMatcher enables experimental literal filtering with compatibility fallback.
-func WithCompiledMatcher() Option {
-	return WithFactoryOptions(common.WithCandidateMode(common.CompiledCompatibility))
-}
-
-// WithSharedMatcher compiles the top-level rule sets together at construction.
-// Model verification stays local to the matching brand.
-func WithSharedMatcher() Option {
-	return func(d *DeviceDetector) {
-		d.shared = &common.SharedMatcher{}
-		WithCompiledMatcher()(d)
-	}
-}
-
-// WithIndexOnly sets candidate mode to index-only (no full scan fallback) for all parser factories.
-func WithIndexOnly() Option {
-	return func(d *DeviceDetector) {
-		d.factoryOpts = append(d.factoryOpts, common.WithIndexOnly())
-	}
-}
-
-// WithFactoryOptions allows passing factory options directly to all parser factories.
-func WithFactoryOptions(opts ...common.FactoryOption) Option {
-	return func(d *DeviceDetector) {
-		d.factoryOpts = append(d.factoryOpts, opts...)
-	}
-}
-
-// New loads parsers lazily unless a shared matcher needs their indexes.
+// New builds a detector. Rules are matched with the compiled matcher; see
+// WithMatcherDatabase and WithMatcherFile for where its database comes from.
 func New(opts ...Option) (*DeviceDetector, error) {
 	d, err := newDetector(opts)
 	if !errors.Is(err, common.ErrStaleDatabase) {
@@ -269,15 +235,17 @@ func newDetector(opts []Option) (*DeviceDetector, error) {
 	for _, opt := range opts {
 		opt(d)
 	}
-	if d.shared != nil {
-		if d.generated {
-			db, err := d.loadMatcherDatabase()
-			if err != nil {
-				return nil, err
-			}
-			d.shared.Database = db
+	d.shared = &common.SharedMatcher{Database: d.compileInto}
+	if d.compileInto == nil {
+		db, err := d.loadMatcherDatabase()
+		if err != nil {
+			return nil, err
 		}
-		d.factoryOpts = append(d.factoryOpts, func(c *common.FactoryConfig) { c.Shared = d.shared })
+		d.shared.Database = db
+	}
+	d.factoryOpts = []common.FactoryOption{
+		common.WithCandidateMode(common.CompiledCompatibility),
+		func(c *common.FactoryConfig) { c.Shared = d.shared },
 	}
 	var err error
 	d.vendor, err = vendorfragment.NewParserFactory(d.factoryOpts...)
@@ -296,29 +264,25 @@ func newDetector(opts []Option) (*DeviceDetector, error) {
 	if err != nil {
 		return nil, err
 	}
-	if d.shared != nil {
-		if !d.skipBotDetection || d.shared.Database != nil {
-			d.getBotFactory()
-		}
-		d.getBrowserFactory()
-		d.getFeedReaderFactory()
-		d.getCameraFactory()
-		d.getOSFactory()
-		d.getMobileFactory()
-		d.getMobileAppFactory()
-		d.getMediaPlayerFactory()
-		d.getPIMFactory()
-		d.getLibraryFactory()
-		d.getNotebookFactory()
-		d.getConsoleFactory()
-		d.getCarFactory()
-		if err := errors.Join(d.botErr, d.browserErr, d.osErr, d.mobileErr, d.mobileAppErr, d.mediaPlayerErr, d.feedReaderErr, d.cameraErr,
-			d.pimErr, d.libraryErr, d.notebookErr, d.consoleErr, d.carErr); err != nil {
-			return nil, err
-		}
-		if err := d.shared.Build(); err != nil {
-			return nil, err
-		}
+	d.getBotFactory()
+	d.getBrowserFactory()
+	d.getFeedReaderFactory()
+	d.getCameraFactory()
+	d.getOSFactory()
+	d.getMobileFactory()
+	d.getMobileAppFactory()
+	d.getMediaPlayerFactory()
+	d.getPIMFactory()
+	d.getLibraryFactory()
+	d.getNotebookFactory()
+	d.getConsoleFactory()
+	d.getCarFactory()
+	if err := errors.Join(d.botErr, d.browserErr, d.osErr, d.mobileErr, d.mobileAppErr, d.mediaPlayerErr, d.feedReaderErr, d.cameraErr,
+		d.pimErr, d.libraryErr, d.notebookErr, d.consoleErr, d.carErr); err != nil {
+		return nil, err
+	}
+	if err := d.shared.Build(); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -468,9 +432,7 @@ type ParseResult struct {
 // Parse parses a user agent string and returns the result.
 func (d *DeviceDetector) Parse(ua string, ch *clienthints.ClientHints) *ParseResult {
 	scan := d.shared.NewScan()
-	if d.generated {
-		defer scan.Release()
-	}
+	defer scan.Release()
 	result := &ParseResult{
 		userAgent:   ua,
 		clientHints: ch,

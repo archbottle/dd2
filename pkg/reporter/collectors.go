@@ -1264,7 +1264,7 @@ func CollectFullParseResults() (ParserResult, error) {
 	baseDir := getBaseDir()
 	repoRoot := filepath.Clean(filepath.Join(baseDir, ".."))
 
-	dd, err := detector.New(detector.WithGeneratedMatcher())
+	dd, err := detector.New()
 	if err != nil {
 		return result, err
 	}

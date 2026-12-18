@@ -8,40 +8,31 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/archbottle/dd2/pkg/common"
 )
 
-// WithGeneratedMatcher enables the compiled matcher: a shared Aho–Corasick
-// scan and bounded DFAs select candidates before regex verification.
-//
-// The matcher needs a database compiled from the embedded rules. Supply one
-// with WithMatcherDatabase or WithMatcherFile; otherwise New compiles it in
-// memory, which adds roughly a second to startup.
-func WithGeneratedMatcher() Option {
-	return func(d *DeviceDetector) {
-		WithSharedMatcher()(d)
-		d.generated = true
-	}
-}
+// The compiled matcher (a shared Aho–Corasick scan and bounded DFAs that
+// select candidates before regex verification) needs a database built from
+// the embedded rules. Without WithMatcherDatabase or WithMatcherFile, New
+// compiles it once per process, adding roughly a second to the first call.
 
-// WithMatcherDatabase enables the compiled matcher with a database produced
-// by CompileDatabase or cmd/compile, e.g. one embedded with go:embed. New
+// WithMatcherDatabase uses a database produced by CompileDatabase or
+// cmd/compile, e.g. one embedded with go:embed. New
 // fails with common.ErrStaleDatabase if the database was built by a dd2
 // version with different rules. It takes precedence over WithMatcherFile.
 func WithMatcherDatabase(data []byte) Option {
 	return func(d *DeviceDetector) {
-		WithGeneratedMatcher()(d)
 		d.matcherData = data
 	}
 }
 
-// WithMatcherFile enables the compiled matcher and uses path as a cache: the
+// WithMatcherFile uses path as a database cache: the
 // database is loaded from it, or compiled and written there when the file is
 // missing, unreadable or was built from different rules.
 func WithMatcherFile(path string) Option {
 	return func(d *DeviceDetector) {
-		WithGeneratedMatcher()(d)
 		d.matcherPath = path
 	}
 }
@@ -50,12 +41,19 @@ func WithMatcherFile(path string) Option {
 // same filter order New uses. Its output is deterministic.
 func CompileDatabase(w io.Writer) error {
 	db := new(common.Database)
-	_, err := New(WithSharedMatcher(), func(d *DeviceDetector) { d.shared.Database = db })
+	_, err := newDetector([]Option{func(d *DeviceDetector) { d.compileInto = db }})
 	if err != nil {
 		return err
 	}
 	return db.Write(w)
 }
+
+// embeddedMatcher compiles the database at most once per process. It is
+// assigned in init because compiling builds a detector, which refers back
+// to it.
+var embeddedMatcher func() ([]byte, error)
+
+func init() { embeddedMatcher = sync.OnceValues(compileMatcher) }
 
 func compileMatcher() ([]byte, error) {
 	var buf bytes.Buffer
@@ -85,7 +83,7 @@ func (d *DeviceDetector) loadMatcherDatabase() (*common.Database, error) {
 		}
 		return common.LoadDatabase(data)
 	default:
-		data, err := compileMatcher()
+		data, err := embeddedMatcher()
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +94,7 @@ func (d *DeviceDetector) loadMatcherDatabase() (*common.Database, error) {
 // writeMatcherFile compiles the database and replaces path atomically, so
 // concurrent processes sharing a cache never read a partial file.
 func writeMatcherFile(path string) ([]byte, error) {
-	data, err := compileMatcher()
+	data, err := embeddedMatcher()
 	if err != nil {
 		return nil, err
 	}

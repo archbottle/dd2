@@ -18,7 +18,7 @@ import (
 )
 
 func main() {
-	dd, err := detector.New(detector.WithGeneratedMatcher())
+	dd, err := detector.New()
 	if err != nil {
 		panic(err)
 	}
@@ -34,13 +34,13 @@ func main() {
 
 Reuse the detector across requests. For HTTP Client Hints, use `dd.Parse(r.UserAgent(), clienthints.New(r.Header))` with `github.com/archbottle/dd2/pkg/clienthints`. For structured hints, use `clienthints.Factory(map[string]any{...})`.
 
-`WithGeneratedMatcher()` opts into the compiled matcher. A shared scan and bounded state machines filter candidates before Go's regexp engine or regexp2 verifies them. Some regexes compile on first use. Neither matcher caches results.
+Rules are matched by a compiled matcher: a shared scan and bounded state machines filter candidates before Go's regexp engine or regexp2 verifies them. Some regexes compile on first use. Results are not cached.
 
-The compiled matcher needs a database built from the rules embedded in dd2. No binary ships in this repository; choose where it comes from:
+The matcher needs a database built from the rules embedded in dd2. No binary ships in this repository; choose where it comes from:
 
 | Option | Startup | Notes |
 |---|---:|---|
-| `WithGeneratedMatcher()` | ~1.5 s | Compiled in memory by `New`. |
+| default | ~1.5 s once per process | Compiled in memory by the first `New`. |
 | `WithMatcherFile(path)` | ~0.2 s after the first run | Loads `path`; compiles and atomically rewrites it when missing, corrupt or built by another dd2 version. |
 | `WithMatcherDatabase(data)` | ~0.2 s | Bytes you compiled; fails with `common.ErrStaleDatabase` if they were built by another dd2 version. |
 
@@ -56,7 +56,7 @@ dd, err := detector.New(detector.WithMatcherDatabase(matcherDB))
 
 Run `go generate` before `go build`, e.g. as a CI or Dockerfile step, and keep `dd2matcher.bin` out of version control.
 
-`detector.New()` uses the default matcher. Both modes now use exact app-ID shortcuts without heuristic parser skipping. `detector.WithClientParserGating(detector.ClientParserGatingFull)` restores the old skipping heuristic, which can miss clients.
+`detector.New()` uses exact app-ID shortcuts without heuristic parser skipping. `detector.WithClientParserGating(detector.ClientParserGatingFull)` restores the old skipping heuristic, which can miss clients.
 
 ## Compatibility and performance
 
@@ -78,11 +78,10 @@ go test ./...
 go run ./cmd -full -format html                 # Compatibility report
 go run ./cmd sample-full -n 250                 # Deterministic sample
 go run ./cmd serve                              # HTTP endpoint at :8080/detect
-DD2_MATOMO=1 go test ./pkg/detector -run '^TestMatomoParity$' -timeout 30m
 go test ./pkg/detector -run '^$' -bench '^BenchmarkUncached$' -benchmem
 ```
 
-`BenchmarkUncached` compares Go matchers in this checkout. The table above uses separate release and PHP builds.
+The table above uses separate release and PHP builds.
 
 After updating Matomo rules, run `go run ./cmd resources sync` and `go run ./cmd resources check`. Rule or compiler changes need no regenerated files: databases are compiled from the embedded rules, and older ones are detected by digest.
 

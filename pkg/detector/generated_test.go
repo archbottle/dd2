@@ -42,7 +42,7 @@ func TestMatcherDatabaseSources(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, data, again, "compilation must be deterministic")
 
-	runtime, err := New(WithGeneratedMatcher())
+	runtime, err := New()
 	require.NoError(t, err)
 	fromBytes, err := New(WithMatcherDatabase(data))
 	require.NoError(t, err)

@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"testing"
 
 	"github.com/archbottle/dd2/pkg/clienthints"
@@ -32,7 +31,7 @@ var samples = []sample{
 var variants = []struct {
 	name string
 	opts []Option
-}{{"original", nil}, {"compiled", []Option{WithCompiledMatcher()}}, {"shared", []Option{WithSharedMatcher()}}, {"generated", []Option{WithGeneratedMatcher()}}}
+}{{"default", nil}}
 
 func BenchmarkUncached(b *testing.B) {
 	for _, v := range variants {
@@ -111,55 +110,6 @@ func BenchmarkDetectorStartup(b *testing.B) {
 			runtime.ReadMemStats(&after)
 			runtime.KeepAlive(d)
 			b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/(1<<20), "MiB-retained")
-		})
-	}
-}
-
-func TestCompiledParity(t *testing.T) {
-	if testing.Short() {
-		t.Skip("full fixture comparison")
-	}
-	checkParity(t, corpus(t, "../*/fixtures/*.yml"))
-}
-
-func TestGeneratedBotOptions(t *testing.T) {
-	const ua = "Googlebot/2.1 (+http://www.google.com/bot.html)"
-	for _, opt := range []Option{WithSkipBotDetection(), WithDiscardBotInformation()} {
-		original, err := New(opt)
-		require.NoError(t, err)
-		generated, err := New(opt, WithGeneratedMatcher())
-		require.NoError(t, err)
-		require.Equal(t, original.Parse(ua, nil), generated.Parse(ua, nil))
-	}
-}
-
-func TestMatomoParity(t *testing.T) {
-	if os.Getenv("DD2_MATOMO") != "1" {
-		t.Skip("initialize php submodule and set DD2_MATOMO=1")
-	}
-	checkParity(t, corpus(t, "../../php/Tests/fixtures/*.yml"))
-}
-
-func checkParity(t *testing.T, inputs []sample) {
-	var detectors []*DeviceDetector
-	for _, v := range variants {
-		d, err := New(v.opts...)
-		require.NoError(t, err)
-		detectors = append(detectors, d)
-	}
-	t.Logf("%d cases", len(inputs))
-	const shards = 8
-	for shard := range shards {
-		t.Run(strconv.Itoa(shard), func(t *testing.T) {
-			t.Parallel()
-			for i := shard; i < len(inputs); i += shards {
-				s := inputs[i]
-				want := detectors[0].Parse(s.ua, s.hints)
-				for k := 1; k < len(detectors); k++ {
-					got := detectors[k].Parse(s.ua, s.hints)
-					require.Equal(t, want, got, "%s %s: %s", variants[k].name, s.name, s.ua)
-				}
-			}
 		})
 	}
 }

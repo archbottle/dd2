@@ -241,7 +241,7 @@ func loadFullParseFixtures(t *testing.T) []fullParseFixture {
 // PHP: DeviceDetectorTest::testParse
 // This is the comprehensive integration test that validates the complete detection output.
 func TestParse(t *testing.T) {
-	dd, err := New(WithGeneratedMatcher())
+	dd, err := New()
 	require.NoError(t, err, "failed to create DeviceDetector")
 
 	fixtures := loadFullParseFixtures(t)
@@ -387,7 +387,7 @@ func loadClientFixtures(t *testing.T) []clientFixture {
 // This runs the FULL detection pipeline but only validates the client field.
 // NOTE: The 'family' field is excluded from comparison (as PHP does).
 func TestParseClient(t *testing.T) {
-	dd, err := New(WithGeneratedMatcher())
+	dd, err := New()
 	require.NoError(t, err, "failed to create DeviceDetector")
 
 	fixtures := loadClientFixtures(t)
@@ -498,7 +498,7 @@ func loadDeviceFixtures(t *testing.T) []deviceFixture {
 // PHP: DeviceDetectorTest::testParseDevice
 // This runs the FULL detection pipeline but only validates the device field.
 func TestParseDevice(t *testing.T) {
-	dd, err := New(WithGeneratedMatcher())
+	dd, err := New()
 	require.NoError(t, err, "failed to create DeviceDetector")
 
 	fixtures := loadDeviceFixtures(t)

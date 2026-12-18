@@ -30,7 +30,7 @@ func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 
 	candidates := []*Entry(nil)
 	if p.factory.index != nil {
-		candidates = p.factory.index.UnorderedCandidates(p.userAgent, scan)
+		candidates = p.factory.index.FileCandidates(p.userAgent, scan)
 	} else {
 		candidates = make([]*Entry, len(p.factory.entries))
 		for i := range p.factory.entries {

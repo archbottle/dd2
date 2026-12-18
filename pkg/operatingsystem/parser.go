@@ -40,49 +40,49 @@ var (
 
 func getArmPattern() *regexp.Regexp {
 	armPatternOnce.Do(func() {
-		armPattern = regexp.MustCompile(`(?i)arm[ _;)ev]|.*arm$|.*arm64|aarch64|Apple ?TV|Watch ?OS|Watch1,[12]`)
+		armPattern = regexp.MustCompile(`(?i)` + common.WrapDeviceDetectorPattern(`arm[ _;)ev]|.*arm$|.*arm64|aarch64|Apple ?TV|Watch ?OS|Watch1,[12]`))
 	})
 	return armPattern
 }
 
 func getLoongPattern() *regexp.Regexp {
 	loongPatternOnce.Do(func() {
-		loongPattern = regexp.MustCompile(`(?i)loongarch64`)
+		loongPattern = regexp.MustCompile(`(?i)` + common.WrapDeviceDetectorPattern(`loongarch64`))
 	})
 	return loongPattern
 }
 
 func getMipsPattern() *regexp.Regexp {
 	mipsPatternOnce.Do(func() {
-		mipsPattern = regexp.MustCompile(`(?i)mips`)
+		mipsPattern = regexp.MustCompile(`(?i)` + common.WrapDeviceDetectorPattern(`mips`))
 	})
 	return mipsPattern
 }
 
 func getSh4Pattern() *regexp.Regexp {
 	sh4PatternOnce.Do(func() {
-		sh4Pattern = regexp.MustCompile(`(?i)sh4`)
+		sh4Pattern = regexp.MustCompile(`(?i)` + common.WrapDeviceDetectorPattern(`sh4`))
 	})
 	return sh4Pattern
 }
 
 func getSparc64Pattern() *regexp.Regexp {
 	sparc64Once.Do(func() {
-		sparc64Pattern = regexp.MustCompile(`(?i)sparc64`)
+		sparc64Pattern = regexp.MustCompile(`(?i)` + common.WrapDeviceDetectorPattern(`sparc64`))
 	})
 	return sparc64Pattern
 }
 
 func getX64Pattern() *regexp.Regexp {
 	x64PatternOnce.Do(func() {
-		x64Pattern = regexp.MustCompile(`(?i)64-?bit|WOW64|(?:Intel)?x64|WINDOWS_64|win64|.*amd64|.*x86_?64`)
+		x64Pattern = regexp.MustCompile(`(?i)` + common.WrapDeviceDetectorPattern(`64-?bit|WOW64|(?:Intel)?x64|WINDOWS_64|win64|IRIX;?64|.*amd64|.*x86_?64`))
 	})
 	return x64Pattern
 }
 
 func getX86Pattern() *regexp.Regexp {
 	x86PatternOnce.Do(func() {
-		x86Pattern = regexp.MustCompile(`(?i).*32bit|.*win32|(?:i[0-9]|x)86|i86pc`)
+		x86Pattern = regexp.MustCompile(`(?i)` + common.WrapDeviceDetectorPattern(`.*32bit|.*win32|(?:i[0-9]|x)86|i86pc`))
 	})
 	return x86Pattern
 }
@@ -132,7 +132,7 @@ func (p *Parser) Parse() *Match {
 }
 
 func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
-	if p.factory == nil || p.userAgent == "" {
+	if p.factory == nil || (p.userAgent == "" && p.clientHints == nil) {
 		return nil
 	}
 
@@ -187,7 +187,7 @@ func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 			}
 		}
 
-		short = osFromClientHints.ShortName
+		short = getShortOsData(name).Short
 
 		// Chrome OS is in some cases reported as Linux in client hints, we fix this only if the version matches
 		if name == "GNU/Linux" && osFromUserAgent.Name == "Chrome OS" && osFromClientHints.Version == osFromUserAgent.Version {
@@ -343,7 +343,10 @@ func parseWindowsVersionFromHints(version string) string {
 func (p *Parser) parseOsFromUserAgent(scan *common.Scan) *Match {
 	result := &Match{}
 
-	candidates := p.factory.db.CandidatesForScan(p.userAgent, scan)
+	candidates := p.factory.db.Index.FileCandidates(p.userAgent, scan)
+	if p.factory.db.Mode == common.StrictIndex {
+		candidates = p.factory.db.CandidatesForScan(p.userAgent, scan)
+	}
 	var matchedEntry *Entry
 	var matches []string
 
@@ -360,24 +363,6 @@ func (p *Parser) parseOsFromUserAgent(scan *common.Scan) *Match {
 		matches = m
 		matchedEntry = e
 		break
-	}
-
-	// Fallback scan in compatibility mode
-	if matchedEntry == nil && p.factory.db != nil && p.factory.db.Index != nil && p.factory.db.Mode == common.Compatibility {
-		for _, e := range p.factory.patterns {
-			if e == nil || e.compiled == nil {
-				continue
-			}
-
-			m, err := e.compiled.FindStringSubmatch(p.userAgent)
-			if err != nil || len(m) == 0 {
-				continue
-			}
-
-			matches = m
-			matchedEntry = e
-			break
-		}
 	}
 
 	if matchedEntry == nil {

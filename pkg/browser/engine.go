@@ -192,7 +192,7 @@ func getEngineVersionPatterns(engine string) *engineVersionRegexes {
 	}
 
 	patterns = &engineVersionRegexes{
-		withDot: regexp.MustCompile(`(?i)(?:` + engineToken + `)\s*[/_]?\s*(\d+\.\d+(?:\.\d+)*)`),
+		withDot: regexp.MustCompile(`(?i)(?:` + engineToken + `)\s*[/_]?\s*(\d+\.\d[.\d]*)`),
 		noDot:   regexp.MustCompile(`(?i)(?:` + engineToken + `)\s*[/_]?\s*(\d{1,7})(?:\D|$)`),
 	}
 

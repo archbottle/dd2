@@ -1,5 +1,7 @@
 # dd2
 
+> **Moved:** this project now lives at [d8a-tech/dd2](https://github.com/d8a-tech/dd2) as `github.com/d8a-tech/dd2/v2`. This repository is archived and gets no further updates.
+
 Go rewrite of the Matomo's device detector library shipped as submodule in `php/`. Parses a User-Agent (plus optional Client Hints) into bot/client/OS/device/brand/model with ~95% compatibility with the PHP library.
 
 ### How does it work?

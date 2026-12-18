@@ -1,3 +1,4 @@
+// Deprecated: moved to github.com/d8a-tech/dd2/v2.
 module github.com/archbottle/dd2
 
 go 1.25.1

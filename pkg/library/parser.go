@@ -20,6 +20,10 @@ type Option func(*Parser)
 // Parse detects libraries and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\Client\Library::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
@@ -47,7 +51,7 @@ func (p *Parser) Parse() *Match {
 		return nil
 	}
 
-	candidates := common.SelectCandidates(p.factory.patterns, p.factory.index, p.userAgent, p.factory.mode)
+	candidates := common.CandidatesForScan(p.factory.patterns, p.factory.index, p.userAgent, p.factory.mode, scan)
 	if m := matchFrom(candidates); m != nil {
 		return m
 	}

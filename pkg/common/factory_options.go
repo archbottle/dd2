@@ -12,6 +12,7 @@ const (
 
 // FactoryConfig controls shared behavior across parser factories.
 type FactoryConfig struct {
+	Shared        *SharedMatcher
 	CandidateMode CandidateMode
 	RegexMode     RegexMode
 }

@@ -80,11 +80,15 @@ func NewDefaultEngineParser() (*EngineParser, error) { return NewEngineParser() 
 
 // Parse detects the browser engine from the user agent.
 func (p *EngineParser) Parse(ua string) string {
+	return p.parseWithScan(ua, nil)
+}
+
+func (p *EngineParser) parseWithScan(ua string, scan *common.Scan) string {
 	if p == nil || ua == "" {
 		return ""
 	}
 
-	candidates := p.db.Candidates(ua)
+	candidates := p.db.CandidatesForScan(ua, scan)
 	for _, e := range candidates {
 		if e == nil || e.compiled == nil {
 			continue

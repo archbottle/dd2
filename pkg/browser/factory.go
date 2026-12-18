@@ -50,12 +50,12 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 		f.patterns[i] = &f.entries[i]
 	}
 
-	db, err := common.NewYAMLListDB(f.patterns, func(e *Entry, compiler *common.RegexCompiler) error {
+	cfg := common.ApplyFactoryOptions(opts)
+	db, err := common.NewYAMLListDB(f.patterns, func(e *Entry, _ *common.RegexCompiler) error {
 		if e == nil || e.Regex == "" {
 			return nil
 		}
-		wrapped := common.WrapDeviceDetectorPattern(e.Regex)
-		re, compileErr := compiler.CompileSubmatch(wrapped)
+		re, compileErr := cfg.CompileRule(e.Regex)
 		if compileErr != nil {
 			return fmt.Errorf("compiling browser pattern (%s): %w", e.Name, compileErr)
 		}

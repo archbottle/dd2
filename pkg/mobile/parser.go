@@ -26,6 +26,10 @@ func WithClientHints(ch *clienthints.ClientHints) Option {
 // Parse detects mobile devices and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\Device\Mobile::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
@@ -33,7 +37,7 @@ func (p *Parser) Parse() *Match {
 	// Get effective user agent (potentially restored from client hints)
 	ua := p.getEffectiveUserAgent()
 
-	candidates := common.SelectCandidates(p.factory.entries, p.factory.index, ua, p.factory.mode)
+	candidates := common.CandidatesForScan(p.factory.entries, p.factory.index, ua, p.factory.mode, scan)
 
 	// Phase 1: try indexed candidates (fast path).
 	if m := p.matchFrom(candidates, ua); m != nil {
@@ -109,7 +113,14 @@ func (p *Parser) matchEntry(e *Entry, ua string) *Match {
 		return &Match{Type: deviceType, Brand: brand, Model: model}
 	}
 
+	var possible func(int) bool
+	if e.modelFilter != nil {
+		possible = e.modelFilter.Possible(ua)
+	}
 	for i := range e.Models {
+		if possible != nil && !possible(i) {
+			continue
+		}
 		m := e.Models[i]
 		re := e.compiledModels[i]
 		if re == nil {

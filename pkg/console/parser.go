@@ -17,11 +17,15 @@ type Option func(*Parser)
 // Parse detects console devices and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\Device\Console::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
 
-	candidates := common.SelectCandidates(p.factory.entries, p.factory.index, p.userAgent, p.factory.mode)
+	candidates := common.CandidatesForScan(p.factory.entries, p.factory.index, p.userAgent, p.factory.mode, scan)
 
 	// Phase 1: try indexed candidates (fast path).
 	if m := p.matchFrom(candidates); m != nil {

@@ -92,6 +92,26 @@ Passed to `detector.New(...)`:
 - **`detector.WithIndexOnly()`**: only use the keyword index for candidate selection (no full-scan fallback). ~4x Faster; drops coverage to ~82%.
 - **`detector.WithFactoryOptions(...)`**: pass `pkg/common` factory options through to all parser factories.
 
+### Experimental generated matcher
+
+Use `detector.New(detector.WithGeneratedMatcher())` to load the embedded rule database. It shares a literal scan across parsers, checks candidates with bounded state machines and delegates ambiguous matches to the original regex engines. Some verification regexes are compiled on first use. Reuse the detector across requests.
+
+After changing the YAML rules or compiler, regenerate and commit `pkg/detector/matcher.bin`:
+
+```bash
+go generate ./pkg/detector
+go test ./pkg/detector -run '^TestCompiledParity$'
+# Additional comparisons with the pinned php submodule initialized:
+DD2_MATOMO=1 go test ./pkg/detector -run '^TestMatomoParity$' -timeout 30m
+```
+
+Compare the default detector, per-parser filters (`WithCompiledMatcher`), shared runtime filter (`WithSharedMatcher`) and generated database:
+
+```bash
+go test ./pkg/detector -run '^$' -bench '^BenchmarkParallelDetection$' -cpu=1,4,8 -benchmem
+go test ./pkg/detector -run '^$' -bench '^BenchmarkDetectorStartup$' -benchtime=1x
+```
+
 ### Client Hints
 
 Package: `github.com/archbottle/dd2/pkg/clienthints`

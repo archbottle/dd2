@@ -3,6 +3,8 @@ package bots
 import (
 	"strconv"
 	"strings"
+
+	"github.com/archbottle/dd2/pkg/common"
 )
 
 // Parser parses a single user agent for bot information.
@@ -33,13 +35,22 @@ func WithDiscardDetails() Option {
 // If WithDiscardDetails() was used, returns a minimal BotMatch with only
 // a placeholder name "true" instead of full info (matching PHP's [true] return).
 func (p *Parser) Parse() *BotMatch {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *BotMatch {
 	if p.userAgent == "" || p.factory == nil {
 		return nil
 	}
 
+	var candidates []*BotEntry
+	if p.factory.filter {
+		candidates = p.factory.index.CompiledCandidates(p.userAgent, false, scan)
+	} else {
+		candidates = p.factory.index.FindCandidates(p.userAgent)
+	}
 	// If discarding details, return early with minimal result
 	if p.discardDetails {
-		candidates := p.factory.index.FindCandidates(p.userAgent)
 		for _, entry := range candidates {
 			if _, ok := p.matchPattern(entry.Regex); ok {
 				return &BotMatch{Name: "true"} // Indicates "is bot" without details
@@ -47,9 +58,6 @@ func (p *Parser) Parse() *BotMatch {
 		}
 		return nil
 	}
-
-	// Find candidates via keyword index (Aho-Corasick O(n) search)
-	candidates := p.factory.index.FindCandidates(p.userAgent)
 
 	// Regex match only on candidates (typically 1-10 patterns)
 	for _, entry := range candidates {

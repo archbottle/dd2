@@ -17,6 +17,10 @@ type Option func(*Parser)
 // Parse detects notebook devices (from FB desktop user agents) and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\Device\Notebook::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
@@ -89,7 +93,7 @@ func (p *Parser) Parse() *Match {
 		return nil
 	}
 
-	candidates := common.SelectCandidates(p.factory.entries, p.factory.index, p.userAgent, p.factory.mode)
+	candidates := common.CandidatesForScan(p.factory.entries, p.factory.index, p.userAgent, p.factory.mode, scan)
 
 	if m := matchFrom(candidates); m != nil {
 		return m

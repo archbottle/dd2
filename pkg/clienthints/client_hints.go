@@ -256,6 +256,22 @@ func (ch *ClientHints) GetBrandVersion() string {
 	return ""
 }
 
+// OrderedBrands preserves header order and the last version for duplicate
+// brands, matching PHP's insertion-ordered associative array.
+func (ch *ClientHints) OrderedBrands() []BrandVersion {
+	ordered := make([]BrandVersion, 0, len(ch.fullVersionList))
+	positions := make(map[string]int, len(ch.fullVersionList))
+	for _, bv := range ch.fullVersionList {
+		if i, ok := positions[bv.Brand]; ok {
+			ordered[i] = bv
+			continue
+		}
+		positions[bv.Brand] = len(ordered)
+		ordered = append(ordered, bv)
+	}
+	return ordered
+}
+
 func (ch *ClientHints) GetBrandList() map[string]string {
 	result := make(map[string]string)
 	for _, bv := range ch.fullVersionList {

@@ -20,6 +20,10 @@ type Option func(*Parser)
 // Parse detects media players and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\Client\MediaPlayer::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
@@ -49,7 +53,7 @@ func (p *Parser) Parse() *Match {
 
 	candidates := []*Entry(nil)
 	if p.factory.db != nil {
-		candidates = p.factory.db.Candidates(p.userAgent)
+		candidates = p.factory.db.CandidatesForScan(p.userAgent, scan)
 	} else {
 		candidates = p.factory.patterns
 	}

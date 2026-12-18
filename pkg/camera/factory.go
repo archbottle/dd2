@@ -71,7 +71,7 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 	cfg := common.ApplyFactoryOptions(opts)
 	compiler := common.NewRegexCompiler(cfg.RegexMode)
 	f := &ParserFactory{patterns: patterns}
-	f.buildKeywordIndex()
+	f.index = common.NewRuleIndex(f.patterns, cfg)
 
 	if err := f.compileAll(compiler, cfg.RegexMode); err != nil {
 		return nil, err
@@ -98,13 +98,6 @@ func (f *ParserFactory) NewParser(ua string, opts ...Option) *Parser {
 // Parse is a convenience method that creates a parser and immediately parses.
 func (f *ParserFactory) Parse(ua string, opts ...Option) *Match {
 	return f.NewParser(ua, opts...).Parse()
-}
-
-func (f *ParserFactory) buildKeywordIndex() {
-	if len(f.patterns) == 0 {
-		return
-	}
-	f.index = common.NewPatternIndex(f.patterns)
 }
 
 func (f *ParserFactory) candidatesFor(ua string) []*brandPattern {

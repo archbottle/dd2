@@ -15,6 +15,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestHintBrandPrecedence(t *testing.T) {
+	for _, tc := range []struct{ header, want string }{
+		{`"Opera Mini Android";v="96", "Chromium";v="142", "Android WebView";v="142"`, "Opera Mini"},
+		{`"Chromium";v="142", "Google Chrome";v="142", "Opera Mini Android";v="96"`, "Chrome"},
+	} {
+		p := &Parser{clientHints: clienthints.Factory(map[string]any{"Sec-CH-UA": tc.header})}
+		require.Equal(t, tc.want, p.parseBrowserFromClientHints().Name)
+	}
+}
+
 type fixture struct {
 	UserAgent string                `yaml:"user_agent"`
 	Headers   common.YAMLHTTPHeader `yaml:"headers"`

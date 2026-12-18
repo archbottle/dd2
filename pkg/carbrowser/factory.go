@@ -39,7 +39,7 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 		mode:    cfg.CandidateMode,
 	}
 
-	f.buildKeywordIndex()
+	f.index = common.NewRuleIndex(f.entries, cfg)
 
 	if err := f.compileAll(compiler, cfg.RegexMode); err != nil {
 		return nil, err
@@ -61,10 +61,6 @@ func (f *ParserFactory) NewParser(ua string, opts ...Option) *Parser {
 		opt(p)
 	}
 	return p
-}
-
-func (f *ParserFactory) buildKeywordIndex() {
-	f.index = common.NewPatternIndex(f.entries)
 }
 
 func (f *ParserFactory) compileAll(compiler *common.RegexCompiler, regexMode common.RegexMode) error {

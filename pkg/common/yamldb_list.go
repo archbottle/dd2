@@ -21,7 +21,7 @@ func NewYAMLListDB[T Pattern](patterns []T, compile func(T, *RegexCompiler) erro
 		Mode:     cfg.CandidateMode,
 	}
 	if len(patterns) > 0 {
-		db.Index = NewPatternIndex(patterns)
+		db.Index = NewRuleIndex(patterns, cfg)
 	}
 	if compile != nil {
 		for _, p := range patterns {
@@ -39,8 +39,12 @@ func NewYAMLListDB[T Pattern](patterns []T, compile func(T, *RegexCompiler) erro
 
 // Candidates returns ordered candidates for a UA, following the configured mode.
 func (db *YAMLListDB[T]) Candidates(ua string) []T {
+	return db.CandidatesForScan(ua, nil)
+}
+
+func (db *YAMLListDB[T]) CandidatesForScan(ua string, scan *Scan) []T {
 	if db == nil {
 		return nil
 	}
-	return SelectCandidates(db.Patterns, db.Index, ua, db.Mode)
+	return CandidatesForScan(db.Patterns, db.Index, ua, db.Mode, scan)
 }

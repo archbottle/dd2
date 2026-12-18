@@ -128,6 +128,10 @@ type Parser struct {
 // Parse detects the operating system and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\OperatingSystem::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
@@ -136,7 +140,7 @@ func (p *Parser) Parse() *Match {
 	p.restoreUserAgentFromClientHints()
 
 	osFromClientHints := p.parseOsFromClientHints()
-	osFromUserAgent := p.parseOsFromUserAgent()
+	osFromUserAgent := p.parseOsFromUserAgent(scan)
 
 	var name, version, short string
 
@@ -211,7 +215,7 @@ func (p *Parser) Parse() *Match {
 		return nil
 	}
 
-	platform := p.parsePlatform()
+	platform := p.parsePlatform(scan)
 	family := GetOsFamily(short)
 
 	// Check for Android apps via client hints
@@ -284,12 +288,9 @@ func (p *Parser) parseOsFromClientHints() *Match {
 
 	hintName := applyClientHintMapping(p.clientHints.GetOperatingSystem())
 
-	for osShort, osName := range OperatingSystems {
-		if fuzzyCompare(hintName, osName) {
-			result.Name = osName
-			result.ShortName = osShort
-			break
-		}
+	if code := osNames.Hint(hintName); code != "" {
+		result.Name = OperatingSystems[code]
+		result.ShortName = code
 	}
 
 	version := p.clientHints.GetOperatingSystemVersion()
@@ -339,10 +340,10 @@ func parseWindowsVersionFromHints(version string) string {
 }
 
 // parseOsFromUserAgent returns OS info from user agent.
-func (p *Parser) parseOsFromUserAgent() *Match {
+func (p *Parser) parseOsFromUserAgent(scan *common.Scan) *Match {
 	result := &Match{}
 
-	candidates := p.factory.db.Candidates(p.userAgent)
+	candidates := p.factory.db.CandidatesForScan(p.userAgent, scan)
 	var matchedEntry *Entry
 	var matches []string
 
@@ -426,7 +427,7 @@ func (p *Parser) parseOsFromUserAgent() *Match {
 }
 
 // parsePlatform detects the OS platform (x86, x64, ARM, etc.)
-func (p *Parser) parsePlatform() string {
+func (p *Parser) parsePlatform(scan *common.Scan) string {
 	// Use architecture from client hints if available
 	if p.clientHints != nil && p.clientHints.GetArchitecture() != "" {
 		arch := strings.ToLower(p.clientHints.GetArchitecture())
@@ -462,31 +463,31 @@ func (p *Parser) parsePlatform() string {
 	}
 
 	// Fall back to user agent detection
-	if getArmPattern().MatchString(p.userAgent) {
+	if scan.MayContain(p.userAgent, "arm", "aarch64", "apple", "watch") && getArmPattern().MatchString(p.userAgent) {
 		return "ARM"
 	}
 
-	if getLoongPattern().MatchString(p.userAgent) {
+	if scan.MayContain(p.userAgent, "loongarch64") && getLoongPattern().MatchString(p.userAgent) {
 		return "LoongArch64"
 	}
 
-	if getMipsPattern().MatchString(p.userAgent) {
+	if scan.MayContain(p.userAgent, "mips") && getMipsPattern().MatchString(p.userAgent) {
 		return "MIPS"
 	}
 
-	if getSh4Pattern().MatchString(p.userAgent) {
+	if scan.MayContain(p.userAgent, "sh4") && getSh4Pattern().MatchString(p.userAgent) {
 		return "SuperH"
 	}
 
-	if getSparc64Pattern().MatchString(p.userAgent) {
+	if scan.MayContain(p.userAgent, "sparc64") && getSparc64Pattern().MatchString(p.userAgent) {
 		return "SPARC64"
 	}
 
-	if getX64Pattern().MatchString(p.userAgent) {
+	if scan.MayContain(p.userAgent, "64") && getX64Pattern().MatchString(p.userAgent) {
 		return "x64"
 	}
 
-	if getX86Pattern().MatchString(p.userAgent) {
+	if scan.MayContain(p.userAgent, "32", "86") && getX86Pattern().MatchString(p.userAgent) {
 		return "x86"
 	}
 
@@ -549,39 +550,18 @@ type shortOsResult struct {
 	Short string
 }
 
+var osNames = common.NewNameIndex(OperatingSystems, OSFamilies, false)
+
 func getShortOsData(name string) shortOsResult {
-	short := "UNK"
-
-	for osShort, osName := range OperatingSystems {
-		if strings.EqualFold(name, osName) {
-			return shortOsResult{Name: osName, Short: osShort}
-		}
+	if code := osNames.Code(name); code != "" && strings.EqualFold(name, OperatingSystems[code]) {
+		return shortOsResult{Name: OperatingSystems[code], Short: code}
 	}
-
-	return shortOsResult{Name: name, Short: short}
+	return shortOsResult{Name: name, Short: "UNK"}
 }
 
 // GetOsFamily returns the OS family for the given OS (by short name or name).
 func GetOsFamily(osLabel string) string {
-	// Check if osLabel is a full name, convert to short
-	if _, exists := OperatingSystems[osLabel]; !exists {
-		for short, name := range OperatingSystems {
-			if name == osLabel {
-				osLabel = short
-				break
-			}
-		}
-	}
-
-	for family, codes := range OSFamilies {
-		for _, code := range codes {
-			if code == osLabel {
-				return family
-			}
-		}
-	}
-
-	return ""
+	return osNames.Family(osLabel)
 }
 
 // IsDesktopOs returns true if the OS is desktop only.
@@ -661,14 +641,7 @@ func applyClientHintMapping(osName string) string {
 
 // fuzzyCompare performs a case-insensitive comparison with some normalization.
 func fuzzyCompare(s1, s2 string) bool {
-	normalize := func(s string) string {
-		s = strings.ToLower(s)
-		s = strings.ReplaceAll(s, " ", "")
-		s = strings.ReplaceAll(s, "-", "")
-		s = strings.ReplaceAll(s, "_", "")
-		return s
-	}
-	return normalize(s1) == normalize(s2)
+	return common.NormalizeHint(s1) == common.NormalizeHint(s2)
 }
 
 // getMajorVersion extracts the major version number from a version string.

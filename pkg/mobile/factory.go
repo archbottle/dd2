@@ -34,14 +34,13 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 	}
 
 	cfg := common.ApplyFactoryOptions(opts)
-	compiler := common.NewRegexCompiler(cfg.RegexMode)
 	f := &ParserFactory{
 		entries: entries,
 		mode:    cfg.CandidateMode,
 	}
-	f.buildKeywordIndex()
+	f.index = common.NewRuleIndex(f.entries, cfg)
 
-	if err := f.compileAll(compiler, cfg.RegexMode); err != nil {
+	if err := f.compileAll(cfg); err != nil {
 		return nil, err
 	}
 
@@ -76,21 +75,16 @@ func (f *ParserFactory) Stats() common.IndexStats {
 	return f.index.Stats()
 }
 
-func (f *ParserFactory) buildKeywordIndex() {
-	f.index = common.NewPatternIndex(f.entries)
-}
-
-func (f *ParserFactory) compileAll(compiler *common.RegexCompiler, regexMode common.RegexMode) error {
+func (f *ParserFactory) compileAll(cfg common.FactoryConfig) error {
 	for _, e := range f.entries {
 		if e == nil {
 			continue
 		}
 
-		wrapped := common.WrapDeviceDetectorPattern(e.Regex)
-		re, err := compiler.CompileSubmatch(wrapped)
+		re, err := cfg.CompileRule(e.Regex)
 		if err != nil {
 			// In Re2Only mode, skip patterns that can't compile
-			if regexMode == common.Re2Only {
+			if cfg.RegexMode == common.Re2Only {
 				continue
 			}
 			return fmt.Errorf("compiling brand regex (%s / %q): %w", e.Brand, e.Regex, err)
@@ -98,15 +92,17 @@ func (f *ParserFactory) compileAll(compiler *common.RegexCompiler, regexMode com
 		e.compiledBrand = re
 
 		e.compiledModels = nil
+		if f.mode == common.CompiledCompatibility && len(e.Models) >= 16 {
+			e.modelFilter = cfg.Shared.Models(len(e.Models), func(i int) string { return e.Models[i].Regex })
+		}
 		if len(e.Models) > 0 {
 			e.compiledModels = make([]common.UniversalRegexSubmatch, len(e.Models))
 			for i := range e.Models {
 				m := e.Models[i]
-				w := common.WrapDeviceDetectorPattern(m.Regex)
-				mre, err := compiler.CompileSubmatch(w)
+				mre, err := cfg.CompileRule(m.Regex)
 				if err != nil {
 					// In Re2Only mode, skip model patterns that can't compile
-					if regexMode == common.Re2Only {
+					if cfg.RegexMode == common.Re2Only {
 						continue
 					}
 					return fmt.Errorf("compiling model regex (%s / %q): %w", e.Brand, m.Regex, err)

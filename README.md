@@ -1,5 +1,7 @@
 # dd2
 
+> **Moved:** this project now lives at [d8a-tech/dd2](https://github.com/d8a-tech/dd2) as `github.com/d8a-tech/dd2/v2`. This repository is archived and gets no further updates.
+
 Go port of [Matomo Device Detector](https://github.com/matomo-org/device-detector). Detects bots, clients, operating systems, device types, brands and models from a User-Agent and optional Client Hints.
 
 ## Usage

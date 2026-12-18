@@ -48,7 +48,7 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 	for i := range f.entries {
 		f.patterns[i] = &f.entries[i]
 	}
-	f.buildKeywordIndex()
+	f.index = common.NewRuleIndex(f.patterns, cfg)
 
 	if err := f.compileAll(compiler, cfg.RegexMode); err != nil {
 		return nil, err
@@ -59,13 +59,6 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 
 // NewDefaultParserFactory is an alias for NewParserFactory kept for compatibility.
 func NewDefaultParserFactory() (*ParserFactory, error) { return NewParserFactory() }
-
-func (f *ParserFactory) buildKeywordIndex() {
-	if len(f.patterns) == 0 {
-		return
-	}
-	f.index = common.NewPatternIndex(f.patterns)
-}
 
 func (f *ParserFactory) compileAll(compiler *common.RegexCompiler, regexMode common.RegexMode) error {
 	for i := range f.entries {

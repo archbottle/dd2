@@ -15,6 +15,7 @@ type Entry struct {
 	orderIdx       int                           // Position in YAML for deterministic matching
 	compiledBrand  common.UniversalRegexSubmatch // Compiled brand regex
 	compiledModels []common.UniversalRegexSubmatch
+	modelFilter    *common.ModelFilter
 }
 
 // GetRegex implements common.Pattern for keyword indexing.

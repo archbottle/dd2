@@ -1149,13 +1149,14 @@ func CollectParseClientResults() (ParserResult, error) {
 // fullParseFixtureReport matches the PHP testParse fixture format.
 // Note: OS/Client/Device can be empty arrays in PHP fixtures, so we use interface{}.
 type fullParseFixtureReport struct {
-	UserAgent     string      `yaml:"user_agent"`
-	Headers       interface{} `yaml:"headers"` // Can be map or complex client hints
-	OS            interface{} `yaml:"os"`
-	Client        interface{} `yaml:"client"`
-	Device        interface{} `yaml:"device"`
-	OSFamily      string      `yaml:"os_family"`
-	BrowserFamily string      `yaml:"browser_family"`
+	Bot           *bots.BotMatch `yaml:"bot"`
+	UserAgent     string         `yaml:"user_agent"`
+	Headers       interface{}    `yaml:"headers"` // Can be map or complex client hints
+	OS            interface{}    `yaml:"os"`
+	Client        interface{}    `yaml:"client"`
+	Device        interface{}    `yaml:"device"`
+	OSFamily      string         `yaml:"os_family"`
+	BrowserFamily string         `yaml:"browser_family"`
 }
 
 func (f *fullParseFixtureReport) getOS() (name, version, platform string) {
@@ -1205,6 +1206,59 @@ func (f *fullParseFixtureReport) getHeaders() http.Header {
 	return nil
 }
 
+func (f *fullParseFixtureReport) hints() *clienthints.ClientHints {
+	if h, ok := f.Headers.(map[string]any); ok && len(h) > 0 {
+		return clienthints.Factory(h)
+	}
+	return nil
+}
+
+// Compare all detection fields, including bot metadata and engine versions.
+func (f *fullParseFixtureReport) compare(parsed *detector.ParseResult) []FieldDiff {
+	var fields []FieldDiff
+	add := func(name, want, got string) {
+		fields = append(fields, FieldDiff{Name: name, Expected: want, Actual: got, Matches: want == got})
+	}
+	if f.Bot != nil || parsed.IsBot() {
+		want, got := f.Bot, parsed.GetBot()
+		if want == nil || got == nil {
+			add("Bot", fmt.Sprint(want != nil), fmt.Sprint(got != nil))
+			return fields
+		}
+		add("Bot.Name", want.Name, got.Name)
+		add("Bot.Category", want.Category, got.Category)
+		add("Bot.URL", want.URL, got.URL)
+		var a, b bots.Producer
+		if want.Producer != nil {
+			a = *want.Producer
+		}
+		if got.Producer != nil {
+			b = *got.Producer
+		}
+		add("Bot.Producer.Name", a.Name, b.Name)
+		add("Bot.Producer.URL", a.URL, b.URL)
+		return fields
+	}
+	info := parsed.GetFullInfo()
+	name, version, platform := f.getOS()
+	add("OS.Name", name, info.OS.Name)
+	add("OS.Version", version, info.OS.Version)
+	add("OS.Platform", platform, info.OS.Platform)
+	add("OS.Family", f.OSFamily, info.OSFamily)
+	typ, name, version, engine, ev := f.getClient()
+	add("Client.Type", typ, info.Client.Type)
+	add("Client.Name", name, info.Client.Name)
+	add("Client.Version", version, info.Client.Version)
+	add("Client.Engine", engine, info.Client.Engine)
+	add("Client.EngineVersion", ev, info.Client.EngineVersion)
+	add("Browser.Family", f.BrowserFamily, info.BrowserFamily)
+	typ, brand, model := f.getDevice()
+	add("Device.Type", typ, info.Device.Type)
+	add("Device.Brand", brand, info.Device.Brand)
+	add("Device.Model", model, info.Device.Model)
+	return fields
+}
+
 func CollectFullParseResults() (ParserResult, error) {
 	result := ParserResult{Name: "Full Parse (Integration)"}
 	baseDir := getBaseDir()
@@ -1226,9 +1280,6 @@ func CollectFullParseResults() (ParserResult, error) {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".yml" {
 			continue
 		}
-		if entry.Name() == "bots.yml" {
-			continue // bots handled separately
-		}
 
 		data, err := os.ReadFile(filepath.Join(phpFixturesDir, entry.Name()))
 		if err != nil {
@@ -1240,61 +1291,7 @@ func CollectFullParseResults() (ParserResult, error) {
 		}
 
 		for i, tc := range fixtures {
-			// Build client hints if headers present
-			var ch *clienthints.ClientHints
-			headers := tc.getHeaders()
-			if len(headers) > 0 {
-				ch = clienthints.New(headers)
-			}
-
-			parsed := dd.Parse(tc.UserAgent, ch)
-			info := parsed.GetFullInfo()
-
-			// Extract expected values
-			expOSName, expOSVer, expOSPlat := tc.getOS()
-			expClientType, expClientName, expClientVer, _, _ := tc.getClient()
-			expDevType, expDevBrand, expDevModel := tc.getDevice()
-			expOSFamily := tc.OSFamily
-			expBrowserFamily := tc.BrowserFamily
-
-			// Extract actual values
-			var gotOSName, gotOSVer, gotOSPlat, gotOSFamily string
-			if info.OS != nil {
-				gotOSName = info.OS.Name
-				gotOSVer = info.OS.Version
-				gotOSPlat = info.OS.Platform
-			}
-			gotOSFamily = info.OSFamily
-
-			var gotClientType, gotClientName, gotClientVer string
-			if info.Client != nil {
-				gotClientType = info.Client.Type
-				gotClientName = info.Client.Name
-				gotClientVer = info.Client.Version
-			}
-			gotBrowserFamily := info.BrowserFamily
-
-			var gotDevType, gotDevBrand, gotDevModel string
-			if info.Device != nil {
-				gotDevType = info.Device.Type
-				gotDevBrand = info.Device.Brand
-				gotDevModel = info.Device.Model
-			}
-
-			fields := []FieldDiff{
-				{Name: "OS.Name", Expected: expOSName, Actual: gotOSName, Matches: expOSName == gotOSName},
-				{Name: "OS.Version", Expected: expOSVer, Actual: gotOSVer, Matches: expOSVer == gotOSVer},
-				{Name: "OS.Platform", Expected: expOSPlat, Actual: gotOSPlat, Matches: expOSPlat == gotOSPlat},
-				{Name: "OS.Family", Expected: expOSFamily, Actual: gotOSFamily, Matches: expOSFamily == gotOSFamily},
-				{Name: "Client.Type", Expected: expClientType, Actual: gotClientType, Matches: expClientType == gotClientType},
-				{Name: "Client.Name", Expected: expClientName, Actual: gotClientName, Matches: expClientName == gotClientName},
-				{Name: "Client.Version", Expected: expClientVer, Actual: gotClientVer, Matches: expClientVer == gotClientVer},
-				{Name: "Browser.Family", Expected: expBrowserFamily, Actual: gotBrowserFamily, Matches: expBrowserFamily == gotBrowserFamily},
-				{Name: "Device.Type", Expected: expDevType, Actual: gotDevType, Matches: expDevType == gotDevType},
-				{Name: "Device.Brand", Expected: expDevBrand, Actual: gotDevBrand, Matches: expDevBrand == gotDevBrand},
-				{Name: "Device.Model", Expected: expDevModel, Actual: gotDevModel, Matches: expDevModel == gotDevModel},
-			}
-
+			fields := tc.compare(dd.Parse(tc.UserAgent, tc.hints()))
 			if allMatch(fields) {
 				result.Passed++
 			} else {
@@ -1302,7 +1299,7 @@ func CollectFullParseResults() (ParserResult, error) {
 				// Limit failures stored to prevent memory bloat (only store first 100)
 				if len(result.Failures) < 100 {
 					var hints []HeaderKV
-					if len(headers) > 0 {
+					if headers := tc.getHeaders(); len(headers) > 0 {
 						hints = clientHintsFromHeaders(headers)
 					}
 					result.Failures = append(result.Failures, TestFailure{
@@ -1352,9 +1349,6 @@ func CollectFullParseResultsSample(n int, detectorOpts ...detector.Option) (Pars
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".yml" {
 			continue
 		}
-		if entry.Name() == "bots.yml" {
-			continue // bots handled separately
-		}
 		fileNames = append(fileNames, entry.Name())
 	}
 	sort.Strings(fileNames)
@@ -1401,65 +1395,12 @@ func CollectFullParseResultsSample(n int, detectorOpts ...detector.Option) (Pars
 	for idx := 0; idx < sampleSize; idx++ {
 		tc := allCases[indices[idx]]
 
-		// Build client hints if headers present
-		var ch *clienthints.ClientHints
-		headers := tc.fixture.getHeaders()
-		if len(headers) > 0 {
-			ch = clienthints.New(headers)
-		}
-
-		parsed := dd.Parse(tc.fixture.UserAgent, ch)
+		parsed := dd.Parse(tc.fixture.UserAgent, tc.fixture.hints())
 		if result.Stats == nil {
 			result.Stats = &ResultStats{}
 		}
 		result.Stats.ClientParsers.Add(parsed.GetClientParserStats())
-		info := parsed.GetFullInfo()
-
-		// Extract expected values
-		expOSName, expOSVer, expOSPlat := tc.fixture.getOS()
-		expClientType, expClientName, expClientVer, _, _ := tc.fixture.getClient()
-		expDevType, expDevBrand, expDevModel := tc.fixture.getDevice()
-		expOSFamily := tc.fixture.OSFamily
-		expBrowserFamily := tc.fixture.BrowserFamily
-
-		// Extract actual values
-		var gotOSName, gotOSVer, gotOSPlat, gotOSFamily string
-		if info.OS != nil {
-			gotOSName = info.OS.Name
-			gotOSVer = info.OS.Version
-			gotOSPlat = info.OS.Platform
-		}
-		gotOSFamily = info.OSFamily
-
-		var gotClientType, gotClientName, gotClientVer string
-		if info.Client != nil {
-			gotClientType = info.Client.Type
-			gotClientName = info.Client.Name
-			gotClientVer = info.Client.Version
-		}
-		gotBrowserFamily := info.BrowserFamily
-
-		var gotDevType, gotDevBrand, gotDevModel string
-		if info.Device != nil {
-			gotDevType = info.Device.Type
-			gotDevBrand = info.Device.Brand
-			gotDevModel = info.Device.Model
-		}
-
-		fields := []FieldDiff{
-			{Name: "OS.Name", Expected: expOSName, Actual: gotOSName, Matches: expOSName == gotOSName},
-			{Name: "OS.Version", Expected: expOSVer, Actual: gotOSVer, Matches: expOSVer == gotOSVer},
-			{Name: "OS.Platform", Expected: expOSPlat, Actual: gotOSPlat, Matches: expOSPlat == gotOSPlat},
-			{Name: "OS.Family", Expected: expOSFamily, Actual: gotOSFamily, Matches: expOSFamily == gotOSFamily},
-			{Name: "Client.Type", Expected: expClientType, Actual: gotClientType, Matches: expClientType == gotClientType},
-			{Name: "Client.Name", Expected: expClientName, Actual: gotClientName, Matches: expClientName == gotClientName},
-			{Name: "Client.Version", Expected: expClientVer, Actual: gotClientVer, Matches: expClientVer == gotClientVer},
-			{Name: "Browser.Family", Expected: expBrowserFamily, Actual: gotBrowserFamily, Matches: expBrowserFamily == gotBrowserFamily},
-			{Name: "Device.Type", Expected: expDevType, Actual: gotDevType, Matches: expDevType == gotDevType},
-			{Name: "Device.Brand", Expected: expDevBrand, Actual: gotDevBrand, Matches: expDevBrand == gotDevBrand},
-			{Name: "Device.Model", Expected: expDevModel, Actual: gotDevModel, Matches: expDevModel == gotDevModel},
-		}
-
+		fields := tc.fixture.compare(parsed)
 		if allMatch(fields) {
 			result.Passed++
 		} else {
@@ -1467,7 +1408,7 @@ func CollectFullParseResultsSample(n int, detectorOpts ...detector.Option) (Pars
 			// Limit failures stored to prevent memory bloat (only store first 100)
 			if len(result.Failures) < 100 {
 				var hints []HeaderKV
-				if len(headers) > 0 {
+				if headers := tc.fixture.getHeaders(); len(headers) > 0 {
 					hints = clientHintsFromHeaders(headers)
 				}
 				result.Failures = append(result.Failures, TestFailure{

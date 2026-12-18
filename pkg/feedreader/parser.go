@@ -3,6 +3,8 @@ package feedreader
 import (
 	"strconv"
 	"strings"
+
+	"github.com/archbottle/dd2/pkg/common"
 )
 
 // Parser parses a single user agent for feed reader client information.
@@ -18,21 +20,18 @@ type Option func(*Parser)
 // Parse detects feed readers and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\Client\FeedReader::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
 
 	candidates := []*Entry(nil)
-	usedIndex := false
 	if p.factory.index != nil {
-		usedIndex = true
-		candidates = p.factory.index.FindCandidates(p.userAgent)
-		// If indexing produced no candidates, fall back to full scan for correctness.
-		if len(candidates) == 0 {
-			usedIndex = false
-		}
-	}
-	if !usedIndex {
+		candidates = p.factory.index.FileCandidates(p.userAgent, scan)
+	} else {
 		candidates = make([]*Entry, len(p.factory.entries))
 		for i := range p.factory.entries {
 			candidates[i] = &p.factory.entries[i]

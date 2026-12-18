@@ -40,7 +40,8 @@ func BuildByMatch(template string, matches []string) string {
 		return template
 	}
 
-	out := template
+	// PHP also substitutes the first absent optional capture with an empty string.
+	out := strings.ReplaceAll(template, "$"+strconv.Itoa(len(matches)), "")
 	// Replace from high to low to avoid $10 being partially replaced as $1 + "0"
 	for i := len(matches) - 1; i >= 1; i-- {
 		out = strings.ReplaceAll(out, "$"+strconv.Itoa(i), matches[i])

@@ -60,7 +60,7 @@ func compatReportMain(args []string) error {
 	format := fs.String("format", "html", "Output format: json or html")
 	outputFile := fs.String("o", "", "Output file path (default: compatibility-report.{format})")
 	inputFile := fs.String("input", "", "Input JSON file (for HTML generation without re-running tests)")
-	includeFull := fs.Bool("full", false, "Include full parse integration test (slow, 36K+ tests)")
+	includeFull := fs.Bool("full", false, "Include full parse integration test (37K+ tests)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -136,10 +136,8 @@ func sampleFullMain(args []string) error {
 	fs := flag.NewFlagSet("sample-full", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	nFlag := fs.Int("n", 0, "Number of fixtures to sample (required)")
-	indexOnly := fs.Bool("index-only", false, "Use index-only mode (no full scan fallback)")
-	re2Only := fs.Bool("re2-only", false, "Use RE2-only mode (skip patterns that can't compile with RE2)")
 	metricsFile := fs.String("metrics", "", "Output metrics to JSON file (compatibility, memory, runtime)")
-	clientParserGating := fs.String("client-parser-gating", "full", "Client parser gating mode: full, exact-only, off")
+	clientParserGating := fs.String("client-parser-gating", "exact-only", "Client parser gating mode: full, exact-only, off")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -150,12 +148,6 @@ func sampleFullMain(args []string) error {
 
 	// Build detector options based on flags
 	var detectorOpts []detector.Option
-	if *indexOnly {
-		detectorOpts = append(detectorOpts, detector.WithIndexOnly())
-	}
-	if *re2Only {
-		detectorOpts = append(detectorOpts, detector.WithRe2Only())
-	}
 	switch *clientParserGating {
 	case "full":
 		detectorOpts = append(detectorOpts, detector.WithClientParserGating(detector.ClientParserGatingFull))
@@ -167,17 +159,7 @@ func sampleFullMain(args []string) error {
 		return fmt.Errorf("invalid -client-parser-gating value %q (expected full, exact-only, off)", *clientParserGating)
 	}
 
-	modeDesc := "full compatibility"
-	if *indexOnly && *re2Only {
-		modeDesc = "index-only + RE2-only"
-	} else if *indexOnly {
-		modeDesc = "index-only"
-	} else if *re2Only {
-		modeDesc = "RE2-only"
-	}
-	if *clientParserGating != "full" {
-		modeDesc += ", client-parser-gating=" + *clientParserGating
-	}
+	modeDesc := "client-parser-gating=" + *clientParserGating
 
 	// Record memory before test
 	runtime.GC()
@@ -284,20 +266,12 @@ func serveMain(args []string) error {
 	fs.SetOutput(os.Stderr)
 	listen := fs.String("listen", ":8080", "Listen address (e.g. :8080 or 127.0.0.1:8080)")
 	path := fs.String("path", "/detect", "HTTP path for detection endpoint")
-	indexOnly := fs.Bool("index-only", false, "Use index-only mode (no full scan fallback)")
-	re2Only := fs.Bool("re2-only", false, "Use RE2-only mode (skip patterns that can't compile with RE2)")
-	clientParserGating := fs.String("client-parser-gating", "full", "Client parser gating mode: full, exact-only, off")
+	clientParserGating := fs.String("client-parser-gating", "exact-only", "Client parser gating mode: full, exact-only, off")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	var detectorOpts []detector.Option
-	if *indexOnly {
-		detectorOpts = append(detectorOpts, detector.WithIndexOnly())
-	}
-	if *re2Only {
-		detectorOpts = append(detectorOpts, detector.WithRe2Only())
-	}
 	switch *clientParserGating {
 	case "full":
 		detectorOpts = append(detectorOpts, detector.WithClientParserGating(detector.ClientParserGatingFull))

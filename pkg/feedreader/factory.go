@@ -33,6 +33,7 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 	compiler := common.NewRegexCompiler(cfg.RegexMode)
 	f := &ParserFactory{entries: entries}
 	f.buildKeywordIndex()
+	f.index.Register(cfg.Shared)
 
 	if err := f.compileAll(compiler, cfg.RegexMode); err != nil {
 		return nil, err

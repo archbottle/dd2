@@ -195,6 +195,16 @@ var OperatingSystems = map[string]string{
 	"POS": "palmOS",
 	"WEB": "Webian",
 	"WOS": "webOS",
+	"ARC": "ArcaOS",
+	"BS1": "BSD",
+	"CON": "Contiki",
+	"ELM": "elementary OS",
+	"GHO": "GhostBSD",
+	"LPU": "Linpus",
+	"MNX": "MINIX",
+	"MOS": "Mocor OS",
+	"NTX": "NuttX",
+	"PLN": "Plan 9",
 }
 
 // OSFamilies maps OS family names to short codes of member OSes.
@@ -213,10 +223,10 @@ var OSFamilies = map[string][]string{
 	"Firefox OS":     {"FOS", "KOS"},
 	"Gaming Console": {"WII", "PS3"},
 	"Google TV":      {"GTV"},
-	"IBM":            {"OS2"},
+	"IBM":            {"ARC", "OS2"},
 	"iOS":            {"IOS", "ATV", "WAS", "IPA"},
 	"RISC OS":        {"ROS"},
-	"GNU/Linux": {
+	"GNU/Linux": {"LPU", "ELM",
 		"LIN", "ARL", "DEB", "KNO", "MIN", "UBT", "KBT", "XBT", "LBT", "FED",
 		"RHT", "VLN", "MDR", "GNT", "SAB", "SLW", "SSE", "CES", "BTR", "SAF",
 		"OSS",
@@ -231,10 +241,10 @@ var OSFamilies = map[string][]string{
 	"Mac":                   {"MAC"},
 	"Mobile Gaming Console": {"PSP", "NDS", "XBX"},
 	"OpenVMS":               {"OVS"},
-	"Real-time OS":          {"MTK", "TDX", "MRE", "JME", "REX", "RXT", "KOL"},
-	"Other Mobile":          {"WOS", "POS", "SBA", "TIZ", "SMG", "MAE", "LUN", "GEO"},
+	"Real-time OS":          {"NTX", "MOS", "MTK", "TDX", "MRE", "JME", "REX", "RXT", "KOL"},
+	"Other Mobile":          {"CON", "WOS", "POS", "SBA", "TIZ", "SMG", "MAE", "LUN", "GEO"},
 	"Symbian":               {"SYM", "SYS", "SY3", "S60", "S40"},
-	"Unix": {
+	"Unix": {"MNX", "PLN", "GHO", "BS1",
 		"SOS", "AIX", "HPX", "BSD", "NBS", "OBS", "DFB", "SYL", "IRI", "T64",
 		"INF", "ELE", "GNX", "ULT", "NWS", "NXT", "SBL",
 	},

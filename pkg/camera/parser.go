@@ -17,13 +17,19 @@ type Option func(*Parser)
 // Parse matches the UA against camera patterns and returns the detected device match.
 // Mirrors PHP: DeviceDetector\Parser\Device\Camera::parse(): ?array
 func (p *Parser) Parse() *Match {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 	if p.factory == nil || p.userAgent == "" {
 		return nil
 	}
 
 	candidates := p.factory.patterns
 	usedIndex := false
-	if p.factory.index != nil {
+	if scan != nil && p.factory.index != nil {
+		candidates = p.factory.index.CompiledCandidates(p.userAgent, true, scan)
+	} else if p.factory.index != nil {
 		usedIndex = true
 		candidates = p.factory.candidatesFor(p.userAgent)
 	}

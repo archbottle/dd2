@@ -1,6 +1,7 @@
 package detector
 
 import (
+	"errors"
 	"strings"
 	"sync"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/archbottle/dd2/pkg/operatingsystem"
 	"github.com/archbottle/dd2/pkg/pim"
 	"github.com/archbottle/dd2/pkg/shelltv"
+	"github.com/archbottle/dd2/pkg/vendorfragment"
 )
 
 // DeviceDetector is the main orchestrator for user agent parsing.
@@ -65,10 +67,12 @@ type DeviceDetector struct {
 	mobileAppHintsOnce sync.Once
 	mobileAppHintsErr  error
 
+	vendor *vendorfragment.ParserFactory
 	// Device parser factories
-	hbbtvFactory *hbbtv.ParserFactory
-	hbbtvOnce    sync.Once
-	hbbtvErr     error
+	televisions, shells, players *mobile.ParserFactory
+	hbbtvFactory                 *hbbtv.ParserFactory
+	hbbtvOnce                    sync.Once
+	hbbtvErr                     error
 
 	shelltvFactory *shelltv.ParserFactory
 	shelltvOnce    sync.Once
@@ -101,6 +105,10 @@ type DeviceDetector struct {
 
 	// Factory options to propagate to all parser factories
 	factoryOpts []common.FactoryOption
+	shared      *common.SharedMatcher
+	compileInto *common.Database // set only by CompileDatabase
+	matcherData []byte           // precompiled database, see WithMatcherDatabase
+	matcherPath string           // database cache file, see WithMatcherFile
 }
 
 // Option configures the DeviceDetector.
@@ -200,32 +208,81 @@ func WithClientParserGating(mode ClientParserGatingMode) Option {
 	}
 }
 
-// WithRe2Only sets regex mode to RE2-only for all parser factories.
-func WithRe2Only() Option {
-	return func(d *DeviceDetector) {
-		d.factoryOpts = append(d.factoryOpts, common.WithRe2Only())
-	}
-}
-
-// WithIndexOnly sets candidate mode to index-only (no full scan fallback) for all parser factories.
-func WithIndexOnly() Option {
-	return func(d *DeviceDetector) {
-		d.factoryOpts = append(d.factoryOpts, common.WithIndexOnly())
-	}
-}
-
-// WithFactoryOptions allows passing factory options directly to all parser factories.
-func WithFactoryOptions(opts ...common.FactoryOption) Option {
-	return func(d *DeviceDetector) {
-		d.factoryOpts = append(d.factoryOpts, opts...)
-	}
-}
-
-// New creates a new DeviceDetector. All parsers are loaded lazily on first use.
+// New builds a detector. Rules are matched with the compiled matcher; see
+// WithMatcherDatabase and WithMatcherFile for where its database comes from.
 func New(opts ...Option) (*DeviceDetector, error) {
-	d := &DeviceDetector{clientParserGating: ClientParserGatingFull}
+	d, err := newDetector(opts)
+	if !errors.Is(err, common.ErrStaleDatabase) {
+		return d, err
+	}
+	// A cache file written by another dd2 version is rebuilt, never trusted.
+	probe := &DeviceDetector{}
+	for _, opt := range opts {
+		opt(probe)
+	}
+	if probe.matcherPath == "" || probe.matcherData != nil {
+		return nil, err
+	}
+	data, cerr := writeMatcherFile(probe.matcherPath)
+	if cerr != nil {
+		return nil, errors.Join(err, cerr)
+	}
+	return newDetector(append(opts[:len(opts):len(opts)], WithMatcherDatabase(data)))
+}
+
+func newDetector(opts []Option) (*DeviceDetector, error) {
+	d := &DeviceDetector{clientParserGating: ClientParserGatingExactOnly}
 	for _, opt := range opts {
 		opt(d)
+	}
+	d.shared = &common.SharedMatcher{Database: d.compileInto}
+	if d.compileInto == nil {
+		db, err := d.loadMatcherDatabase()
+		if err != nil {
+			return nil, err
+		}
+		d.shared.Database = db
+	}
+	d.factoryOpts = []common.FactoryOption{
+		common.WithCandidateMode(common.CompiledCompatibility),
+		func(c *common.FactoryConfig) { c.Shared = d.shared },
+	}
+	var err error
+	d.vendor, err = vendorfragment.NewParserFactory(d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
+	d.televisions, err = mobile.NewDeviceFactory("televisions", d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
+	d.shells, err = mobile.NewDeviceFactory("shell_tv", d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
+	d.players, err = mobile.NewDeviceFactory("portable_media_player", d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
+	d.getBotFactory()
+	d.getBrowserFactory()
+	d.getFeedReaderFactory()
+	d.getCameraFactory()
+	d.getOSFactory()
+	d.getMobileFactory()
+	d.getMobileAppFactory()
+	d.getMediaPlayerFactory()
+	d.getPIMFactory()
+	d.getLibraryFactory()
+	d.getNotebookFactory()
+	d.getConsoleFactory()
+	d.getCarFactory()
+	if err := errors.Join(d.botErr, d.browserErr, d.osErr, d.mobileErr, d.mobileAppErr, d.mediaPlayerErr, d.feedReaderErr, d.cameraErr,
+		d.pimErr, d.libraryErr, d.notebookErr, d.consoleErr, d.carErr); err != nil {
+		return nil, err
+	}
+	if err := d.shared.Build(); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -374,6 +431,8 @@ type ParseResult struct {
 
 // Parse parses a user agent string and returns the result.
 func (d *DeviceDetector) Parse(ua string, ch *clienthints.ClientHints) *ParseResult {
+	scan := d.shared.NewScan()
+	defer scan.Release()
 	result := &ParseResult{
 		userAgent:   ua,
 		clientHints: ch,
@@ -383,12 +442,9 @@ func (d *DeviceDetector) Parse(ua string, ch *clienthints.ClientHints) *ParseRes
 	// Bot detection first
 	if !d.skipBotDetection {
 		if botFactory, err := d.getBotFactory(); err == nil {
-			if d.discardBotInformation {
-				if botFactory.IsBot(ua) {
-					result.bot = &bots.BotMatch{Name: ""}
-				}
-			} else {
-				result.bot = botFactory.Parse(ua)
+			result.bot = botFactory.NewParser(ua).ParseWithScan(scan)
+			if d.discardBotInformation && result.bot != nil {
+				result.bot = &bots.BotMatch{Name: ""}
 			}
 		}
 
@@ -399,50 +455,53 @@ func (d *DeviceDetector) Parse(ua string, ch *clienthints.ClientHints) *ParseRes
 	}
 
 	// Parse client in PHP order: FeedReader, MobileApp, MediaPlayer, PIM, Browser, Library
-	d.parseClient(result, ua, ch)
+	d.parseClient(result, ua, ch, scan)
 
 	// Parse OS
 	if osFactory, err := d.getOSFactory(); err == nil {
-		if ch != nil {
-			result.os = osFactory.Parse(ua, operatingsystem.WithClientHints(ch))
-		} else {
-			result.os = osFactory.Parse(ua)
-		}
+		result.os = osFactory.NewParser(ua, operatingsystem.WithClientHints(ch)).ParseWithScan(scan)
 	}
 
 	// Detect device type from device parsers
-	d.detectDevice(result, ua)
+	d.detectDevice(result, ua, scan)
 
 	// Apply heuristics to determine device type if not yet detected
-	d.applyHeuristics(result, ua)
+	d.applyHeuristics(result, ua, scan)
 
 	return result
 }
 
 // detectDevice tries to detect the device type from device-specific parsers.
 // PHP order: HbbTv, ShellTv, Notebook, Console, CarBrowser, Camera, PortableMediaPlayer, Mobile
-func (d *DeviceDetector) detectDevice(result *ParseResult, ua string) {
+func (d *DeviceDetector) detectDevice(result *ParseResult, ua string, scan *common.Scan) {
 	// 1. Try HbbTv (returns TV type if detected)
-	if hbbtvFactory, err := d.getHbbtvFactory(); err == nil {
+	if hbbtvFactory, err := d.getHbbtvFactory(); err == nil && scan.MayContain(ua, "hbbtv/", "smarttva/") {
 		if match := hbbtvFactory.NewParser(ua).Parse(); match != nil {
 			result.device = DeviceTypeTV
-			// HbbTv parser doesn't extract brand/model in current implementation
+			if m := d.televisions.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan); m != nil {
+				result.brand, result.model = m.Brand, m.Model
+				if t := DeviceTypeFromString(m.Type); t != DeviceTypeUnknown {
+					result.device = t
+				}
+			}
 			return
 		}
 	}
 
 	// 2. Try ShellTv (returns TV type if detected)
-	if shelltvFactory, err := d.getShelltvFactory(); err == nil {
+	if shelltvFactory, err := d.getShelltvFactory(); err == nil && scan.MayContain(ua, "shell", "tclwebkit") {
 		if match := shelltvFactory.NewParser(ua).Parse(); match != nil {
 			result.device = DeviceTypeTV
-			// ShellTv parser doesn't extract brand/model in current implementation
+			if m := d.shells.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan); m != nil {
+				result.brand, result.model = m.Brand, m.Model
+			}
 			return
 		}
 	}
 
 	// 3. Try notebook
-	if notebookFactory, err := d.getNotebookFactory(); err == nil {
-		if match := notebookFactory.NewParser(ua).Parse(); match != nil {
+	if notebookFactory, err := d.getNotebookFactory(); err == nil && scan.MayContain(ua, "fbmd/") {
+		if match := notebookFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 			result.device = DeviceTypeFromString(match.Type)
 			result.brand = match.Brand
 			result.model = match.Model
@@ -452,7 +511,7 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string) {
 
 	// 4. Try console
 	if consoleFactory, err := d.getConsoleFactory(); err == nil {
-		if match := consoleFactory.NewParser(ua).Parse(); match != nil {
+		if match := consoleFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 			result.device = DeviceTypeFromString(match.Type)
 			result.brand = match.Brand
 			result.model = match.Model
@@ -462,7 +521,7 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string) {
 
 	// 5. Try car browser
 	if carFactory, err := d.getCarFactory(); err == nil {
-		if match := carFactory.NewParser(ua).Parse(); match != nil {
+		if match := carFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 			result.device = DeviceTypeFromString(match.Type)
 			result.brand = match.Brand
 			result.model = match.Model
@@ -472,7 +531,7 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string) {
 
 	// 6. Try camera
 	if cameraFactory, err := d.getCameraFactory(); err == nil {
-		if match := cameraFactory.NewParser(ua).Parse(); match != nil {
+		if match := cameraFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 			result.device = DeviceTypeFromString(match.Type)
 			result.brand = match.Brand
 			result.model = match.Model
@@ -480,17 +539,22 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string) {
 		}
 	}
 
-	// 7. PortableMediaPlayer - TODO: implement when needed
+	// 7. Portable media players take precedence over mobile phones.
+	if m := d.players.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan); m != nil {
+		result.device = DeviceTypeFromString(m.Type)
+		result.brand, result.model = m.Brand, m.Model
+		return
+	}
 
 	// 8. Mobile - handles smartphones, tablets, phablets, feature phones
 	// Skip if this is clearly a desktop browser
-	if !mobile.HasDesktopFragment(ua) {
+	if result.clientHints != nil && result.clientHints.GetModel() != "" || !mobile.HasDesktopFragment(ua) && !mobile.HasClientHintsFragment(ua) {
 		if mobileFactory, err := d.getMobileFactory(); err == nil {
 			var mobileMatch *mobile.Match
 			if result.clientHints != nil {
-				mobileMatch = mobileFactory.NewParser(ua, mobile.WithClientHints(result.clientHints)).Parse()
+				mobileMatch = mobileFactory.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan)
 			} else {
-				mobileMatch = mobileFactory.NewParser(ua).Parse()
+				mobileMatch = mobileFactory.NewParser(ua).ParseWithScan(scan)
 			}
 			if mobileMatch != nil {
 				result.device = DeviceTypeFromString(mobileMatch.Type)
@@ -502,7 +566,7 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string) {
 	}
 
 	// 9. Try to detect device type from client hints form factors
-	if result.clientHints != nil {
+	if result.clientHints != nil && result.clientHints.GetModel() != "" {
 		if deviceType := detectDeviceTypeFromFormFactors(result.clientHints.GetFormFactors()); deviceType != DeviceTypeUnknown {
 			result.device = deviceType
 			// Model from client hints
@@ -577,30 +641,6 @@ func detectDeviceTypeFromFormFactors(formFactors []string) DeviceType {
 	}
 
 	return DeviceTypeUnknown
-}
-
-// applyHeuristics applies PHP's device type heuristics.
-func (d *DeviceDetector) applyHeuristics(result *ParseResult, ua string) {
-	// PHP applies many heuristics based on UA patterns
-	// This is a simplified version focusing on the test cases
-
-	// Check for TV pattern
-	if strings.Contains(ua, " TV ") || strings.Contains(ua, "TV Safari") {
-		result.device = DeviceTypeTV
-		return
-	}
-
-	// Check for tablet patterns
-	if strings.Contains(ua, "Pad/APad") {
-		result.device = DeviceTypeTablet
-		return
-	}
-
-	// Check for tablet model patterns (e.g., PMP = Prestigio tablet)
-	if result.device == DeviceTypeUnknown && strings.Contains(ua, "PMP") && strings.Contains(ua, "Build/") {
-		result.device = DeviceTypeTablet
-		return
-	}
 }
 
 var feedReaderGateTokens = []string{
@@ -729,14 +769,14 @@ func setSimpleClientMatch(result *ParseResult, clientType, name, version string)
 	}
 }
 
-func (d *DeviceDetector) tryParseBrowser(result *ParseResult, ua string, ch *clienthints.ClientHints) {
+func (d *DeviceDetector) tryParseBrowser(result *ParseResult, ua string, ch *clienthints.ClientHints, scan *common.Scan) {
 	result.recordClientParserAttempt(ClientParserBrowser)
 	if browserFactory, err := d.getBrowserFactory(); err == nil {
 		var browserMatch *browser.Match
 		if ch != nil {
-			browserMatch = browserFactory.Parse(ua, browser.WithClientHints(ch))
+			browserMatch = browserFactory.NewParser(ua, browser.WithClientHints(ch)).ParseWithScan(scan)
 		} else {
-			browserMatch = browserFactory.Parse(ua)
+			browserMatch = browserFactory.NewParser(ua).ParseWithScan(scan)
 		}
 		if browserMatch != nil {
 			result.recordClientParserSuccess(ClientParserBrowser)
@@ -754,8 +794,8 @@ func (d *DeviceDetector) tryParseBrowser(result *ParseResult, ua string, ch *cli
 
 // parseClient tries all client parsers in PHP order.
 // PHP order: FeedReader, MobileApp, MediaPlayer, PIM, Browser, Library
-func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienthints.ClientHints) {
-	uaLower := strings.ToLower(ua)
+func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienthints.ClientHints, scan *common.Scan) {
+	uaLower := scan.Lower(ua)
 	appID := ""
 	useExactShortcuts := d.clientParserGating != ClientParserGatingDisabled
 	useHeuristicGates := d.clientParserGating == ClientParserGatingFull
@@ -771,7 +811,14 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 			if appName := appHints.GetAppName(appID); appName != "" {
 				result.recordClientParserAttempt(ClientParserMobileApp)
 				result.recordClientParserSuccess(ClientParserMobileApp)
-				setSimpleClientMatch(result, "mobile app", appName, "")
+				// App hints override conflicting UA names, but retain a matching version.
+				version := ""
+				if f, err := d.getMobileAppFactory(); err == nil {
+					if m := f.NewParser(ua).ParseWithScan(scan); m != nil && m.Name == appName {
+						version = m.Version
+					}
+				}
+				setSimpleClientMatch(result, "mobile app", appName, version)
 				return
 			}
 		}
@@ -782,7 +829,7 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 		if !useHeuristicGates || shouldTryFeedReaderParser(uaLower) {
 			result.recordClientParserAttempt(ClientParserFeedReader)
 			if feedReaderFactory, err := d.getFeedReaderFactory(); err == nil {
-				if match := feedReaderFactory.Parse(ua); match != nil {
+				if match := feedReaderFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 					result.recordClientParserSuccess(ClientParserFeedReader)
 					setSimpleClientMatch(result, match.Type, match.Name, match.Version)
 					return
@@ -794,7 +841,7 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 		if !useHeuristicGates || shouldTryMobileAppParser(uaLower, appID) {
 			result.recordClientParserAttempt(ClientParserMobileApp)
 			if mobileAppFactory, err := d.getMobileAppFactory(); err == nil {
-				if match := mobileAppFactory.Parse(ua); match != nil {
+				if match := mobileAppFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 					result.recordClientParserSuccess(ClientParserMobileApp)
 					setSimpleClientMatch(result, match.Type, match.Name, match.Version)
 					return
@@ -806,7 +853,7 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 		if !useHeuristicGates || shouldTryMediaPlayerParser(uaLower) {
 			result.recordClientParserAttempt(ClientParserMediaPlayer)
 			if mediaPlayerFactory, err := d.getMediaPlayerFactory(); err == nil {
-				if match := mediaPlayerFactory.Parse(ua); match != nil {
+				if match := mediaPlayerFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 					result.recordClientParserSuccess(ClientParserMediaPlayer)
 					setSimpleClientMatch(result, match.Type, match.Name, match.Version)
 					return
@@ -818,7 +865,7 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 		if !useHeuristicGates || shouldTryPIMParser(uaLower) {
 			result.recordClientParserAttempt(ClientParserPIM)
 			if pimFactory, err := d.getPIMFactory(); err == nil {
-				if match := pimFactory.Parse(ua); match != nil {
+				if match := pimFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 					result.recordClientParserSuccess(ClientParserPIM)
 					setSimpleClientMatch(result, match.Type, match.Name, match.Version)
 					return
@@ -828,7 +875,7 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 	}
 
 	// 5. Try Browser (with client hints support)
-	d.tryParseBrowser(result, ua, ch)
+	d.tryParseBrowser(result, ua, ch, scan)
 	if result.client != nil {
 		return
 	}
@@ -837,7 +884,7 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 	if !useHeuristicGates || shouldTryLibraryParser(uaLower) {
 		result.recordClientParserAttempt(ClientParserLibrary)
 		if libraryFactory, err := d.getLibraryFactory(); err == nil {
-			if match := libraryFactory.Parse(ua); match != nil {
+			if match := libraryFactory.NewParser(ua).ParseWithScan(scan); match != nil {
 				result.recordClientParserSuccess(ClientParserLibrary)
 				setSimpleClientMatch(result, match.Type, match.Name, match.Version)
 				return

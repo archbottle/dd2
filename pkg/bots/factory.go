@@ -44,7 +44,7 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 	}
 
 	// Build keyword index for fast candidate lookup
-	f.buildKeywordIndex()
+	f.buildKeywordIndex(cfg)
 
 	// Pre-compile all regexes
 	if err := f.compileAll(compiler, cfg.RegexMode); err != nil {
@@ -55,13 +55,13 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 }
 
 // buildKeywordIndex creates an Aho-Corasick based index for fast keyword lookup.
-func (f *ParserFactory) buildKeywordIndex() {
+func (f *ParserFactory) buildKeywordIndex(cfg common.FactoryConfig) {
 	// Convert to pointer slice for the index
 	patterns := make([]*BotEntry, len(f.regexes))
 	for i := range f.regexes {
 		patterns[i] = &f.regexes[i]
 	}
-	f.index = common.NewPatternIndex(patterns)
+	f.index = common.NewRuleIndex(patterns, cfg)
 }
 
 // compileAll pre-compiles all regex patterns.

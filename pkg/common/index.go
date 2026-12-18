@@ -3,6 +3,7 @@ package common
 import (
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Pattern is the interface that pattern types must implement.
@@ -21,6 +22,10 @@ type OrderedPattern interface {
 // PatternIndex provides fast keyword-based pattern lookup using map-based substring search.
 // T must be a pointer type that implements the Pattern interface.
 type PatternIndex[T Pattern] struct {
+	shared *SharedMatcher
+	offset int
+	once   sync.Once
+	filter *literalFilter
 	// Map-based substring search (replaces Aho-Corasick)
 	keywordMap  map[string]int // normalized keyword -> index in keywords slice
 	keywordLens []int          // unique keyword lengths (sorted)
@@ -38,6 +43,19 @@ type IndexStats struct {
 	NoKeywordCount        int
 	UniqueKeywords        int
 	AvgKeywordsPerPattern float64
+}
+
+// NewRuleIndex omits the redundant substring index when all lookups go
+// through the generated database. Feed readers still need positional ties.
+func NewRuleIndex[T Pattern](patterns []T, cfg FactoryConfig) *PatternIndex[T] {
+	var idx *PatternIndex[T]
+	if cfg.Shared != nil && cfg.Shared.Database != nil && cfg.CandidateMode == CompiledCompatibility {
+		idx = &PatternIndex[T]{allPatterns: patterns}
+	} else {
+		idx = NewPatternIndex(patterns)
+	}
+	idx.Register(cfg.Shared)
+	return idx
 }
 
 // NewPatternIndex builds an index from patterns.

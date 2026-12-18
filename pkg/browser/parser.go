@@ -1,7 +1,9 @@
 package browser
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,12 +72,16 @@ type Parser struct {
 // Parse detects browsers and returns a Match, or nil if not detected.
 // Mirrors PHP: DeviceDetector\Parser\Client\Browser::parse(): ?array
 func (p *Parser) Parse() *Match {
-	if p.factory == nil || p.userAgent == "" {
+	return p.ParseWithScan(nil)
+}
+
+func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
+	if p.factory == nil || (p.userAgent == "" && p.clientHints == nil) {
 		return nil
 	}
 
 	browserFromClientHints := p.parseBrowserFromClientHints()
-	browserFromUserAgent := p.parseBrowserFromUserAgent()
+	browserFromUserAgent := p.parseBrowserFromUserAgent(scan)
 
 	var name, version, short, engine, engineVersion string
 
@@ -249,6 +255,9 @@ func (p *Parser) Parse() *Match {
 	}
 }
 
+var browserNames = common.NewNameIndex(AvailableBrowsers, BrowserFamilies, true)
+var mappedBrowsers = slices.Sorted(maps.Keys(ClientHintMapping))
+
 // parseBrowserFromClientHints returns browser info from client hints.
 func (p *Parser) parseBrowserFromClientHints() *Match {
 	result := &Match{}
@@ -257,23 +266,18 @@ func (p *Parser) parseBrowserFromClientHints() *Match {
 		return result
 	}
 
-	brandList := p.clientHints.GetBrandList()
+	brandList := p.clientHints.OrderedBrands()
 	if len(brandList) == 0 {
 		return result
 	}
 
-	for brand, brandVersion := range brandList {
-		brand = applyClientHintMapping(brand)
+	for _, hint := range brandList {
+		brand := applyClientHintMapping(hint.Brand)
 
-		for browserShort, browserName := range AvailableBrowsers {
-			if fuzzyCompare(brand, browserName) ||
-				fuzzyCompare(brand+" Browser", browserName) ||
-				fuzzyCompare(brand, browserName+" Browser") {
-				result.Name = browserName
-				result.ShortName = browserShort
-				result.Version = buildVersion(brandVersion, nil)
-				break
-			}
+		if code := browserNames.Hint(brand); code != "" {
+			result.Name = AvailableBrowsers[code]
+			result.ShortName = code
+			result.Version = buildVersion(hint.Version, nil)
 		}
 
 		// If we detected a brand that is not Chromium, we use it
@@ -290,10 +294,13 @@ func (p *Parser) parseBrowserFromClientHints() *Match {
 }
 
 // parseBrowserFromUserAgent returns browser info from user agent.
-func (p *Parser) parseBrowserFromUserAgent() *Match {
+func (p *Parser) parseBrowserFromUserAgent(scan *common.Scan) *Match {
 	result := &Match{}
 
-	candidates := p.factory.db.Candidates(p.userAgent)
+	candidates := p.factory.db.Index.FileCandidates(p.userAgent, scan)
+	if p.factory.db.Mode == common.StrictIndex {
+		candidates = p.factory.db.CandidatesForScan(p.userAgent, scan)
+	}
 	var matchedEntry *Entry
 	var matches []string
 
@@ -312,24 +319,6 @@ func (p *Parser) parseBrowserFromUserAgent() *Match {
 		break
 	}
 
-	// Fallback scan in compatibility mode
-	if matchedEntry == nil && p.factory.db != nil && p.factory.db.Index != nil && p.factory.db.Mode == common.Compatibility {
-		for _, e := range p.factory.patterns {
-			if e == nil || e.compiled == nil {
-				continue
-			}
-
-			m, err := e.compiled.FindStringSubmatch(p.userAgent)
-			if err != nil || len(m) == 0 {
-				continue
-			}
-
-			matches = m
-			matchedEntry = e
-			break
-		}
-	}
-
 	if matchedEntry == nil {
 		return result
 	}
@@ -342,7 +331,7 @@ func (p *Parser) parseBrowserFromUserAgent() *Match {
 	}
 
 	version := buildVersion(matchedEntry.Version, matches)
-	engine := p.buildEngine(matchedEntry.Engine, version)
+	engine := p.buildEngine(matchedEntry.Engine, version, scan)
 	engineVersion := p.buildEngineVersion(engine)
 
 	result.Name = name
@@ -370,7 +359,7 @@ func (p *Parser) parseBrowserHints() string {
 
 // buildEngine determines the browser engine based on the entry and version.
 // This mirrors PHP's Browser::buildEngine().
-func (p *Parser) buildEngine(engineSpec *EngineSpec, browserVersion string) string {
+func (p *Parser) buildEngine(engineSpec *EngineSpec, browserVersion string, scan *common.Scan) string {
 	engine := ""
 
 	// If an engine is set as default
@@ -404,7 +393,7 @@ func (p *Parser) buildEngine(engineSpec *EngineSpec, browserVersion string) stri
 
 	// Try to detect the engine using the regexes
 	if engine == "" && p.factory.engineParser != nil {
-		engine = p.factory.engineParser.Parse(p.userAgent)
+		engine = p.factory.engineParser.parseWithScan(p.userAgent, scan)
 	}
 
 	return engine
@@ -504,8 +493,8 @@ func compareVersions(v1, v2 string) int {
 
 // applyClientHintMapping applies the client hint mapping.
 func applyClientHintMapping(brand string) string {
-	for browserName, hintNames := range ClientHintMapping {
-		for _, hintName := range hintNames {
+	for _, browserName := range mappedBrowsers {
+		for _, hintName := range ClientHintMapping[browserName] {
 			if strings.EqualFold(brand, hintName) {
 				return browserName
 			}
@@ -516,49 +505,17 @@ func applyClientHintMapping(brand string) string {
 
 // fuzzyCompare performs a case-insensitive comparison with some normalization.
 func fuzzyCompare(s1, s2 string) bool {
-	// Normalize strings for comparison
-	normalize := func(s string) string {
-		s = strings.ToLower(s)
-		s = strings.ReplaceAll(s, " ", "")
-		s = strings.ReplaceAll(s, "-", "")
-		s = strings.ReplaceAll(s, "_", "")
-		return s
-	}
-	return normalize(s1) == normalize(s2)
+	return common.NormalizeHint(s1) == common.NormalizeHint(s2)
 }
 
 // GetBrowserShortName returns the short name for a browser.
 func GetBrowserShortName(name string) string {
-	nameLower := strings.ToLower(name)
-	for short, browserName := range AvailableBrowsers {
-		if strings.ToLower(browserName) == nameLower {
-			return short
-		}
-	}
-	return ""
+	return browserNames.Code(name)
 }
 
 // GetBrowserFamily returns the family for a browser (by short name or name).
 func GetBrowserFamily(browserLabel string) string {
-	// Check if browserLabel is a browser name (convert to short)
-	if _, exists := AvailableBrowsers[browserLabel]; !exists {
-		// It's a name, find the short code
-		for short, name := range AvailableBrowsers {
-			if name == browserLabel {
-				browserLabel = short
-				break
-			}
-		}
-	}
-
-	for family, codes := range BrowserFamilies {
-		for _, code := range codes {
-			if code == browserLabel {
-				return family
-			}
-		}
-	}
-	return ""
+	return browserNames.Family(browserLabel)
 }
 
 // IsMobileOnlyBrowser checks if a browser is mobile-only.

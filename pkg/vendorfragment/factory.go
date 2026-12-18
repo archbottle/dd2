@@ -9,6 +9,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+type fragment struct{ brand, raw string }
+
+func (f fragment) GetRegex() string { return f.raw + `[^a-z0-9]+` }
+
 type vendorGroup struct {
 	Brand   string
 	Regexes []string
@@ -17,6 +21,7 @@ type vendorGroup struct {
 // ParserFactory holds pre-compiled regexes and creates Parser instances.
 // Thread-safe for concurrent use - create once, use from multiple goroutines.
 type ParserFactory struct {
+	index    *common.PatternIndex[fragment]
 	groups   []vendorGroup
 	compiled map[string]common.UniversalRegex // raw regex fragment -> compiled matcher
 }
@@ -40,6 +45,13 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 		compiled: make(map[string]common.UniversalRegex),
 	}
 
+	var rules []fragment
+	for _, g := range groups {
+		for _, raw := range g.Regexes {
+			rules = append(rules, fragment{g.Brand, raw})
+		}
+	}
+	f.index = common.NewRuleIndex(rules, cfg)
 	if err := f.compileAll(compiler, cfg.RegexMode); err != nil {
 		return nil, err
 	}

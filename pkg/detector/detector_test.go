@@ -1,7 +1,6 @@
 package detector
 
 import (
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/archbottle/dd2/pkg/bots"
 	"github.com/archbottle/dd2/pkg/clienthints"
 	"github.com/archbottle/dd2/pkg/common"
 	"github.com/stretchr/testify/assert"
@@ -36,13 +36,14 @@ type clientExpect struct {
 // fullParseFixture matches the PHP testParse fixture format (full integration test).
 // Note: OS/Client/Device can be empty arrays in PHP fixtures, so we use interface{} and convert.
 type fullParseFixture struct {
-	UserAgent     string      `yaml:"user_agent"`
-	Headers       interface{} `yaml:"headers"` // Can be map[string]string or complex client hints structure
-	OS            interface{} `yaml:"os"`      // Can be fullParseOS or empty array
-	Client        interface{} `yaml:"client"`  // Can be fullParseClient or empty array
-	Device        interface{} `yaml:"device"`  // Can be fullParseDevice or empty array
-	OSFamily      string      `yaml:"os_family"`
-	BrowserFamily string      `yaml:"browser_family"`
+	Bot           *bots.BotMatch `yaml:"bot"`
+	UserAgent     string         `yaml:"user_agent"`
+	Headers       interface{}    `yaml:"headers"` // Can be map[string]string or complex client hints structure
+	OS            interface{}    `yaml:"os"`      // Can be fullParseOS or empty array
+	Client        interface{}    `yaml:"client"`  // Can be fullParseClient or empty array
+	Device        interface{}    `yaml:"device"`  // Can be fullParseDevice or empty array
+	OSFamily      string         `yaml:"os_family"`
+	BrowserFamily string         `yaml:"browser_family"`
 }
 
 // Helper methods to extract typed values from interface{} fields
@@ -98,27 +99,6 @@ func stringFromInterface(v interface{}) string {
 		return s
 	}
 	return ""
-}
-
-// getHeaders extracts simple string headers from the fixture.
-// Complex client hints structures (with brands arrays) are ignored for now.
-func (f *fullParseFixture) getHeaders() http.Header {
-	if f.Headers == nil {
-		return nil
-	}
-	if m, ok := f.Headers.(map[string]interface{}); ok {
-		result := make(http.Header)
-		for k, v := range m {
-			if s, ok := v.(string); ok {
-				result.Set(k, s)
-			}
-			// Skip complex structures (arrays, nested maps)
-		}
-		if len(result) > 0 {
-			return result
-		}
-	}
-	return nil
 }
 
 type fullParseOS struct {
@@ -229,13 +209,13 @@ func TestTypeMethods(t *testing.T) {
 }
 
 // loadFullParseFixtures loads all fixtures from the PHP Tests/fixtures/ directory.
-// This excludes bots.yml as per PHP's testParse behavior.
+// Include bot metadata as well as the non-bot integration fixtures.
 func loadFullParseFixtures(t *testing.T) []fullParseFixture {
 	_, filename, _, ok := runtime.Caller(0)
 	require.True(t, ok, "failed to get caller info")
 
-	// PHP fixture files are in device-detector/Tests/fixtures/
-	fixturesDir := filepath.Join(filepath.Dir(filename), "..", "..", "..", "device-detector", "Tests", "fixtures")
+	// PHP fixture files are in php/Tests/fixtures/
+	fixturesDir := filepath.Join(filepath.Dir(filename), "..", "..", "php", "Tests", "fixtures")
 
 	// Get all yml files
 	files, err := filepath.Glob(filepath.Join(fixturesDir, "*.yml"))
@@ -244,11 +224,6 @@ func loadFullParseFixtures(t *testing.T) []fullParseFixture {
 	var allFixtures []fullParseFixture
 
 	for _, file := range files {
-		// Skip bots.yml as per PHP test
-		if filepath.Base(file) == "bots.yml" {
-			continue
-		}
-
 		data, err := os.ReadFile(file)
 		require.NoError(t, err, "failed to read fixture file: %s", file)
 
@@ -284,12 +259,19 @@ func TestParse(t *testing.T) {
 
 			// Build client hints if headers present
 			var ch *clienthints.ClientHints
-			headers := tc.getHeaders()
-			if len(headers) > 0 {
-				ch = clienthints.New(headers)
+			if headers, ok := tc.Headers.(map[string]any); ok && len(headers) > 0 {
+				ch = clienthints.Factory(headers)
 			}
 
 			result := dd.Parse(tc.UserAgent, ch)
+			if tc.Bot != nil || result.IsBot() {
+				if assert.Equal(t, tc.Bot, result.GetBot(), "UA: %s", tc.UserAgent) {
+					atomic.AddInt64(&passed, 1)
+				} else {
+					atomic.AddInt64(&failed, 1)
+				}
+				return
+			}
 			got := result.GetFullInfo()
 
 			// Extract expected values using helper methods
@@ -371,8 +353,8 @@ func loadClientFixtures(t *testing.T) []clientFixture {
 	_, filename, _, ok := runtime.Caller(0)
 	require.True(t, ok, "failed to get caller info")
 
-	// PHP fixture files are in device-detector/Tests/Parser/Client/fixtures/
-	baseDir := filepath.Join(filepath.Dir(filename), "..", "..", "..", "device-detector", "Tests", "Parser", "Client", "fixtures")
+	// PHP fixture files are in php/Tests/Parser/Client/fixtures/
+	baseDir := filepath.Join(filepath.Dir(filename), "..", "..", "php", "Tests", "Parser", "Client", "fixtures")
 
 	fixtureFiles := []string{
 		"browser.yml",
@@ -485,8 +467,8 @@ func loadDeviceFixtures(t *testing.T) []deviceFixture {
 	_, filename, _, ok := runtime.Caller(0)
 	require.True(t, ok, "failed to get caller info")
 
-	// PHP fixture files are in device-detector/Tests/Parser/Device/fixtures/
-	baseDir := filepath.Join(filepath.Dir(filename), "..", "..", "..", "device-detector", "Tests", "Parser", "Device", "fixtures")
+	// PHP fixture files are in php/Tests/Parser/Device/fixtures/
+	baseDir := filepath.Join(filepath.Dir(filename), "..", "..", "php", "Tests", "Parser", "Device", "fixtures")
 
 	fixtureFiles := []string{
 		"camera.yml",

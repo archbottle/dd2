@@ -1,234 +1,88 @@
 # dd2
 
-Go rewrite of the Matomo's device detector library shipped as submodule in `php/`. Parses a User-Agent (plus optional Client Hints) into bot/client/OS/device/brand/model with ~95% compatibility with the PHP library.
+Go port of [Matomo Device Detector](https://github.com/matomo-org/device-detector). Detects bots, clients, operating systems, device types, brands and models from a User-Agent and optional Client Hints.
 
-### How does it work?
+## Usage
 
-Quite slow. Uses the dclark/regexp2 package for regexes, which is a PCRE-capable regex engine, required to be compatible with the PHP library. On top of that it uses some optimizations - it uses the RE2 regex engine for the regexes that can be compiled by it, and it uses a keyword index for fast candidate selection, not much helps unfortunately. If you need it to work quicker:
-
-- use `WithIndexOnly()` to only use the keyword index for candidate selection (no full-scan on all regexes). ~4x Faster; drops coverage to ~82%.
-- use cache - the library doesn't have it, so bring your own - ristretto is a good choice.
-
-### License
-
-It's LGPLv3 like the original library.
-
-### Install
-
-```bash
-go get github.com/archbottle/dd2@latest
+```sh
+go get github.com/archbottle/dd2/pkg/detector
 ```
-
-Import path for the main API: `github.com/archbottle/dd2/pkg/detector`.
-
-### High-level library API (what you probably want)
-
-- **Create a detector**: `detector.New(opts...)`
-- **Parse a UA**: `dd.Parse(userAgent, clientHints)`
-- **Read results**:
-  - `result.IsBot()`, `result.IsMobile()`, `result.IsDesktop()`, `result.IsTablet()`, `result.IsTV()`, `result.IsWearable()`
-  - `result.GetBot()`, `result.GetClient()`, `result.GetOS()`
-  - `result.GetDevice()`, `result.GetBrand()`, `result.GetModel()`
-  - `result.GetFullInfo()` (matches the PHP `getInfoFromUserAgent()` structure)
-
-Example:
 
 ```go
 package main
 
 import (
 	"fmt"
-	"net/http"
 
-	"github.com/archbottle/dd2/pkg/clienthints"
 	"github.com/archbottle/dd2/pkg/detector"
 )
 
 func main() {
-	// It compiles all the regexes at startup, so make sure to reuse the detector instance.
 	dd, err := detector.New()
 	if err != nil {
 		panic(err)
 	}
 
-	ua := "Mozilla/5.0 (...)"
-
-	// Optional: build client hints from HTTP request headers.
-	var hdr http.Header = http.Header{}
-	hdr.Set("Sec-CH-UA", `"Chromium";v="120"`)
-	hdr.Set("Sec-CH-UA-Mobile", "?0")
-	hdr.Set("Sec-CH-UA-Platform", `"Linux"`)
-	ch := clienthints.New(hdr)
-
-	r := dd.Parse(ua, ch)
-
-	if r.IsBot() {
-		fmt.Printf("bot=%q\n", r.GetBot().Name)
+	result := dd.Parse("Googlebot/2.1 (+http://www.google.com/bot.html)", nil)
+	if result.IsBot() {
+		fmt.Println(result.GetBot().Name)
 		return
 	}
-
-	if c := r.GetClient(); c != nil {
-		fmt.Printf("client=%s %s %s\n", c.Type, c.Name, c.Version)
-	}
-	if os := r.GetOS(); os != nil {
-		fmt.Printf("os=%s %s (%s)\n", os.Name, os.Version, os.Platform)
-	}
-
-	fmt.Printf("device=%v brand=%q model=%q\n", r.GetDevice(), r.GetBrand(), r.GetModel())
-
-	// PHP-shaped output:
-	info := r.GetFullInfo()
-	fmt.Printf("os_family=%q browser_family=%q\n", info.OSFamily, info.BrowserFamily)
+	fmt.Println(result.GetFullInfo().Device.Type)
 }
 ```
 
-### Detector options (behavior knobs)
+Reuse the detector across requests. For HTTP Client Hints, use `dd.Parse(r.UserAgent(), clienthints.New(r.Header))` with `github.com/archbottle/dd2/pkg/clienthints`. For structured hints, use `clienthints.Factory(map[string]any{...})`.
 
-Passed to `detector.New(...)`:
+Rules are matched by a compiled matcher: a shared scan and bounded state machines filter candidates before Go's regexp engine or regexp2 verifies them. Some regexes compile on first use. Results are not cached.
 
-- **`detector.WithSkipBotDetection()`**: do not run bot detection.
-- **`detector.WithDiscardBotInformation()`**: bot detection becomes a boolean check; detailed bot info is dropped.
-- **`detector.WithRe2Only()`**: only use RE2-compatible patterns. For experimenting only, drops coverage to 5%.
-- **`detector.WithIndexOnly()`**: only use the keyword index for candidate selection (no full-scan fallback). ~4x Faster; drops coverage to ~82%.
-- **`detector.WithFactoryOptions(...)`**: pass `pkg/common` factory options through to all parser factories.
+The matcher needs a database built from the rules embedded in dd2. No binary ships in this repository; choose where it comes from:
 
-### Client Hints
+| Option | Startup | Notes |
+|---|---:|---|
+| default | ~1.5 s once per process | Compiled in memory by the first `New`. |
+| `WithMatcherFile(path)` | ~0.2 s after the first run | Loads `path`; compiles and atomically rewrites it when missing, corrupt or built by another dd2 version. |
+| `WithMatcherDatabase(data)` | ~0.2 s | Bytes you compiled; fails with `common.ErrStaleDatabase` if they were built by another dd2 version. |
 
-Package: `github.com/archbottle/dd2/pkg/clienthints`
+Go cannot run a dependency's code while building your program, so to compile the database ahead of time, generate it in your module. `go run` uses the dd2 version from your `go.mod`, so the database always matches the library:
 
-- **`clienthints.New(http.Header)`**: build hints from request headers.
-- **`clienthints.Factory(map[string]interface{})`**: accepts:
-  - Standard headers (`Sec-CH-UA`, `Sec-CH-UA-Mobile`, …)
-  - PHP `$_SERVER` style (`HTTP_SEC_CH_UA`, …)
-  - JS `navigator.userAgentData`-style payloads (fixtures/tests use this sometimes)
+```go
+//go:generate go run github.com/archbottle/dd2/cmd/compile -o dd2matcher.bin
+//go:embed dd2matcher.bin
+var matcherDB []byte
 
-Pass the resulting `*clienthints.ClientHints` into `dd.Parse(ua, ch)`.
-
-### CLI (developer/compat tooling)
-
-Entrypoint is `cmd/main.go`.
-
-Run without a subcommand and you get the default “compat report” behavior:
-
-```bash
-go run ./cmd -format html
+dd, err := detector.New(detector.WithMatcherDatabase(matcherDB))
 ```
 
-#### `compat-report` (default)
+Run `go generate` before `go build`, e.g. as a CI or Dockerfile step, and keep `dd2matcher.bin` out of version control.
 
-Purpose: run the Go implementation against the fixtures and generate a compatibility report.
+`detector.New()` uses exact app-ID shortcuts without heuristic parser skipping. `detector.WithClientParserGating(detector.ClientParserGatingFull)` restores the old skipping heuristic, which can miss clients.
 
-```bash
-# HTML report (default)
-go run ./cmd -format html -o compatibility-report.html
+## Compatibility and performance
 
-# JSON report
-go run ./cmd -format json -o compatibility-report.json
+| Detector | Matches with Matomo PHP | CPU per detection |
+|---|---:|---:|
+| Matomo PHP 8.4.29 | Reference | 5,289 µs |
+| dd2 v1.2.0 | 35,647 / 37,628 (94.74%) | 5,762 µs |
+| dd2 generated | 37,628 / 37,628 (100%) | 225 µs |
 
-# Include the big full-parse test (~36K+ cases). Slow.
-go run ./cmd -full -format html
+Compatibility compares all detection fields on the [pinned Matomo fixtures](https://github.com/matomo-org/device-detector/tree/c6a7670a6af64945b37707b88cf81ae6d3fb9b61/Tests/fixtures), treating missing and empty values alike. CPU figures are medians of three warmed, uncached runs on one Linux ARM64 core, using the same 1,200 distinct user agents with Client Hints prepared beforehand.
 
-# Generate HTML from an existing JSON file (no re-run)
-go run ./cmd -format html -input compatibility-report.json -o compatibility-report.html
+In [d8a OSS](https://github.com/d8a-tech/d8a) v1.9.0, replacing v1.2.0 with the generated matcher reduced **whole-tracker CPU per event** by 10% at 99% cache hits, 62% at 90% hits and 91% with no hits. At 100% hits, CPU was roughly unchanged. This local GA4 replay used the tracker's 30-second cache and console warehouse.
+
+## Development
+
+```sh
+git submodule update --init php
+go test ./...
+go run ./cmd -full -format html                 # Compatibility report
+go run ./cmd sample-full -n 250                 # Deterministic sample
+go run ./cmd serve                              # HTTP endpoint at :8080/detect
+go test ./pkg/detector -run '^$' -bench '^BenchmarkUncached$' -benchmem
 ```
 
-Flags:
+The table above uses separate release and PHP builds.
 
-- **`-format`**: `html` (default) or `json`
-- **`-o`**: output path (default depends on format)
-- **`-input`**: read JSON report from disk and render HTML from it
-- **`-full`**: include the full parse integration test (slow)
+After updating Matomo rules, run `go run ./cmd resources sync` and `go run ./cmd resources check`. Rule or compiler changes need no regenerated files: databases are compiled from the embedded rules, and older ones are detected by digest.
 
-Env:
-
-- **`DD2_COMPAT_WORKERS`**: max parallelism for running the individual collectors.
-
-#### `sample-full`
-
-Purpose: run a deterministic sample of the full parse integration test (fast sanity check).
-
-```bash
-go run ./cmd sample-full -n 250
-go run ./cmd sample-full -n 250 -index-only
-go run ./cmd sample-full -n 250 -re2-only
-go run ./cmd sample-full -n 250 -index-only -re2-only
-```
-
-Flags:
-
-- **`-n`**: number of fixtures to sample (**required**)
-- **`-index-only`**: pass `detector.WithIndexOnly()` into the detector
-- **`-re2-only`**: pass `detector.WithRe2Only()` into the detector
-
-Exit code is non-zero if any sampled case fails.
-
-#### `serve`
-
-Purpose: HTTP server for quick testing of device detection. Reads `User-Agent` and `Sec-CH-*` headers from incoming requests and returns full detection results as `text/plain` (pretty JSON).
-
-```bash
-# Start server on default port 8080
-go run ./cmd serve
-
-# Custom listen address and path
-go run ./cmd serve -listen 127.0.0.1:8080 -path /detect
-
-# With performance options
-go run ./cmd serve -index-only
-go run ./cmd serve -re2-only
-```
-
-Flags:
-
-- **`-listen`**: listen address (default `:8080`)
-- **`-path`**: HTTP path for detection endpoint (default `/detect`)
-- **`-index-only`**: pass `detector.WithIndexOnly()` into the detector
-- **`-re2-only`**: pass `detector.WithRe2Only()` into the detector
-
-Example request:
-
-```bash
-curl http://127.0.0.1:8080/detect \
-  -H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' \
-  -H 'Sec-CH-UA: "Chromium";v="120"' \
-  -H 'Sec-CH-UA-Mobile: ?0' \
-  -H 'Sec-CH-UA-Platform: "Windows"'
-```
-
-Response includes:
-- `user_agent`: the parsed User-Agent string
-- `headers`: relevant headers (User-Agent and Sec-CH-*)
-- `is_bot`, `is_mobile`, `is_desktop`, `is_tablet`, `is_tv`, `is_wearable`: boolean flags
-- `bot`: bot information if detected (null otherwise)
-- `full_info`: complete detection result matching PHP's `getInfoFromUserAgent()` structure
-
-#### `resources`
-
-Purpose: mapping/copy utilities for YAML resources between the `php/` subtree and the `go/` subtree, tracked via `resources.yaml`.
-
-```bash
-go run ./cmd resources gen
-go run ./cmd resources sync
-go run ./cmd resources check
-```
-
-Top-level flags:
-
-- **`-root`**: repo root (defaults to auto-detected by walking up from cwd)
-- **`-resources`**: path to `resources.yaml` (default: `<repoRoot>/resources.yaml`)
-
-Subcommands:
-
-- **`resources gen`**: generate `resources.yaml` mappings by scanning YAML files.
-  - Flags: `-go-dir` (default `<root>/go`), `-php-dir` (default `<root>/php`), `-sha256` (default `true`)
-- **`resources sync`**: copy mapped files from `from:` → `to:`.
-  - Flags: `-dry-run`, `-check` (verify hashes after copying)
-- **`resources check`**: verify mapped files match (sha256).
-
-### Repo layout (what’s where)
-
-- **`pkg/`**: Go implementation (import from here).
-- **`regexes/`**: embedded runtime regex DB (compiled into the Go binary via `embed`).
-- **`php/`**: PHP library + fixtures used for compatibility checking.
-- **`cmd/`**: CLI entrypoint (compat reports, sampling, resource sync).
-- **`resources.yaml`**: mapping file used by the `resources` command.
+[LGPLv3](LICENSE)

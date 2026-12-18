@@ -11,6 +11,8 @@ type CandidateMode int
 const (
 	Compatibility CandidateMode = iota
 	StrictIndex
+	// CompiledCompatibility returns both phases in one ordered list.
+	CompiledCompatibility
 )
 
 // Orderable allows candidate slices to be stably sorted to preserve YAML order.
@@ -28,6 +30,10 @@ type Orderable interface {
 // Note: This function does not perform the "no match in candidates -> full scan" fallback;
 // that remains in parser logic, because only the parser knows whether a match was found.
 func SelectCandidates[T Pattern](all []T, idx *PatternIndex[T], ua string, mode CandidateMode) []T {
+	return CandidatesForScan(all, idx, ua, mode, nil)
+}
+
+func CandidatesForScan[T Pattern](all []T, idx *PatternIndex[T], ua string, mode CandidateMode, scan *Scan) []T {
 	if len(all) == 0 {
 		return nil
 	}
@@ -35,6 +41,9 @@ func SelectCandidates[T Pattern](all []T, idx *PatternIndex[T], ua string, mode 
 		return all
 	}
 
+	if mode == CompiledCompatibility {
+		return idx.CompiledCandidates(ua, true, scan)
+	}
 	cands := idx.FindCandidates(ua)
 	if len(cands) == 0 {
 		if mode == Compatibility {

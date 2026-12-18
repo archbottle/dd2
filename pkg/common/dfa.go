@@ -10,10 +10,13 @@ import (
 // Each rule has a small alphabet: bytes accepted by exactly the same rune
 // instructions share a column. States 0 and 1 mean reject and verify.
 type machine struct {
-	Class   [128]byte
-	Width   uint16
-	Restart uint16
-	Next    []uint16
+	// StartBytes is a conservative bitmap of possible first bytes. Folding
+	// ASCII into 64 bits may admit extra starts, never reject a real one.
+	StartBytes uint64
+	Class      [128]byte
+	Width      uint16
+	Restart    uint16
+	Next       []uint16
 }
 
 // The boundary wrapper can only end at the start of input or after a
@@ -33,9 +36,12 @@ func boundaries(dst []int, text string) []int {
 }
 
 // On budget exhaustion, let the original engine handle the rule.
-func (m *machine) possible(s string, starts []int) bool {
+func (m *machine) possible(s string, starts []int, available uint64) bool {
 	if m.Width == 0 || len(starts) >= 4096 {
 		return true
+	}
+	if m.StartBytes != 0 && m.StartBytes&available == 0 {
+		return false
 	}
 	budget := 4096
 	for _, i := range starts {
@@ -175,6 +181,14 @@ func compileMachine(raw string) machine {
 				}
 			}
 			m.Next = append(m.Next, intern(false))
+		}
+	}
+	// Restart 1 accepts without consuming a byte, so leave the mask disabled.
+	if m.Restart != 1 {
+		for c, class := range m.Class {
+			if m.Next[class] != 0 || m.Restart >= 2 && m.Next[int(m.Restart-2)*int(m.Width)+int(class)] != 0 {
+				m.StartBytes |= 1 << (c & 63)
+			}
 		}
 	}
 	return m

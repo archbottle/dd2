@@ -89,6 +89,9 @@ mappings:
     - from: php/regexes/device/notebooks.yml
       to: regexes/device/notebooks.yml
       sha256: 02758311a62310d134a9448b652b81d34f403144b0152e159f1745adf81f081d
+    - from: php/regexes/device/portable_media_player.yml
+      to: regexes/device/portable_media_player.yml
+      sha256: 8fa5514f486b377e67cd1aa7e0a887a631a97c03334b75e4d58dce2f76ffcce6
     - from: php/regexes/device/shell_tv.yml
       to: regexes/device/shell_tv.yml
       sha256: 1be3b97ec589d4cf79be7ad32f9625f1e1ead343dacf7d88bdb0760542486a32

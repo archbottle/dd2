@@ -56,10 +56,16 @@ func (t *table) verify(hits bitset, offset int, text string, starts []int) {
 	if starts == nil {
 		starts = boundaries(local[:0], text)
 	}
+	var available uint64
+	for _, i := range starts {
+		if i < len(text) {
+			available |= 1 << (text[i] & 63)
+		}
+	}
 	for j, w := range hits {
 		for mask := w & even; mask != 0; mask &= mask - 1 {
 			bit := bits.TrailingZeros64(mask)
-			if !t.Rules[offset+32*j+bit/2].possible(text, starts) {
+			if !t.Rules[offset+32*j+bit/2].possible(text, starts, available) {
 				hits[j] &^= 1 << bit
 			}
 		}

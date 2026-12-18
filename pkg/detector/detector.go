@@ -22,6 +22,7 @@ import (
 	"github.com/archbottle/dd2/pkg/operatingsystem"
 	"github.com/archbottle/dd2/pkg/pim"
 	"github.com/archbottle/dd2/pkg/shelltv"
+	"github.com/archbottle/dd2/pkg/vendorfragment"
 )
 
 // DeviceDetector is the main orchestrator for user agent parsing.
@@ -66,6 +67,7 @@ type DeviceDetector struct {
 	mobileAppHintsOnce sync.Once
 	mobileAppHintsErr  error
 
+	vendor *vendorfragment.ParserFactory
 	// Device parser factories
 	televisions, shells, players *mobile.ParserFactory
 	hbbtvFactory                 *hbbtv.ParserFactory
@@ -256,6 +258,10 @@ func New(opts ...Option) (*DeviceDetector, error) {
 		d.factoryOpts = append(d.factoryOpts, func(c *common.FactoryConfig) { c.Shared = d.shared })
 	}
 	var err error
+	d.vendor, err = vendorfragment.NewParserFactory(d.factoryOpts...)
+	if err != nil {
+		return nil, err
+	}
 	d.televisions, err = mobile.NewDeviceFactory("televisions", d.factoryOpts...)
 	if err != nil {
 		return nil, err
@@ -476,7 +482,7 @@ func (d *DeviceDetector) Parse(ua string, ch *clienthints.ClientHints) *ParseRes
 	d.detectDevice(result, ua, scan)
 
 	// Apply heuristics to determine device type if not yet detected
-	d.applyHeuristics(result, ua)
+	d.applyHeuristics(result, ua, scan)
 
 	return result
 }
@@ -490,6 +496,9 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string, scan *comm
 			result.device = DeviceTypeTV
 			if m := d.televisions.NewParser(ua, mobile.WithClientHints(result.clientHints)).ParseWithScan(scan); m != nil {
 				result.brand, result.model = m.Brand, m.Model
+				if t := DeviceTypeFromString(m.Type); t != DeviceTypeUnknown {
+					result.device = t
+				}
 			}
 			return
 		}
@@ -555,7 +564,7 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string, scan *comm
 
 	// 8. Mobile - handles smartphones, tablets, phablets, feature phones
 	// Skip if this is clearly a desktop browser
-	if !mobile.HasDesktopFragment(ua) {
+	if result.clientHints != nil && result.clientHints.GetModel() != "" || !mobile.HasDesktopFragment(ua) && !mobile.HasClientHintsFragment(ua) {
 		if mobileFactory, err := d.getMobileFactory(); err == nil {
 			var mobileMatch *mobile.Match
 			if result.clientHints != nil {
@@ -573,7 +582,7 @@ func (d *DeviceDetector) detectDevice(result *ParseResult, ua string, scan *comm
 	}
 
 	// 9. Try to detect device type from client hints form factors
-	if result.clientHints != nil {
+	if result.clientHints != nil && result.clientHints.GetModel() != "" {
 		if deviceType := detectDeviceTypeFromFormFactors(result.clientHints.GetFormFactors()); deviceType != DeviceTypeUnknown {
 			result.device = deviceType
 			// Model from client hints
@@ -648,30 +657,6 @@ func detectDeviceTypeFromFormFactors(formFactors []string) DeviceType {
 	}
 
 	return DeviceTypeUnknown
-}
-
-// applyHeuristics applies PHP's device type heuristics.
-func (d *DeviceDetector) applyHeuristics(result *ParseResult, ua string) {
-	// PHP applies many heuristics based on UA patterns
-	// This is a simplified version focusing on the test cases
-
-	// Check for TV pattern
-	if strings.Contains(ua, " TV ") || strings.Contains(ua, "TV Safari") {
-		result.device = DeviceTypeTV
-		return
-	}
-
-	// Check for tablet patterns
-	if strings.Contains(ua, "Pad/APad") {
-		result.device = DeviceTypeTablet
-		return
-	}
-
-	// Check for tablet model patterns (e.g., PMP = Prestigio tablet)
-	if result.device == DeviceTypeUnknown && strings.Contains(ua, "PMP") && strings.Contains(ua, "Build/") {
-		result.device = DeviceTypeTablet
-		return
-	}
 }
 
 var feedReaderGateTokens = []string{

@@ -395,3 +395,27 @@ func (idx *PatternIndex[T]) ordered(hits bitset, fallback bool) []T {
 	}
 	return out
 }
+
+// FileCandidates preserves Matomo's first-match semantics across both keyword
+// hits and fallback rules. A keyword is never a reason to reorder a rule.
+func (idx *PatternIndex[T]) FileCandidates(ua string, scan *Scan) []T {
+	if scan == nil || scan.matcher != idx.shared {
+		idx.once.Do(func() {
+			idx.filter = buildFilter(len(idx.allPatterns), func(i int) string { return idx.allPatterns[i].GetRegex() }, true)
+		})
+		return idx.inFileOrder(idx.filter.scan(ua))
+	}
+	return idx.inFileOrder(scan.candidates(ua, idx.offset, len(idx.allPatterns)))
+}
+func (idx *PatternIndex[T]) inFileOrder(hits bitset) []T {
+	var out []T
+	for j, w := range hits {
+		for mask := w & even; mask != 0; mask &= mask - 1 {
+			i := 32*j + bits.TrailingZeros64(mask)/2
+			if i < len(idx.allPatterns) {
+				out = append(out, idx.allPatterns[i])
+			}
+		}
+	}
+	return out
+}

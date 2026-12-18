@@ -43,12 +43,7 @@ func (p *Parser) ParseWithScan(scan *common.Scan) *BotMatch {
 		return nil
 	}
 
-	var candidates []*BotEntry
-	if p.factory.filter {
-		candidates = p.factory.index.CompiledCandidates(p.userAgent, false, scan)
-	} else {
-		candidates = p.factory.index.FindCandidates(p.userAgent)
-	}
+	candidates := p.factory.index.FileCandidates(p.userAgent, scan)
 	// If discarding details, return early with minimal result
 	if p.discardDetails {
 		for _, entry := range candidates {

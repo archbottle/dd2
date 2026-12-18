@@ -88,7 +88,7 @@ func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
 }
 
 func buildVersion(template string, matches []string) string {
-	v := strings.TrimSpace(buildByMatch(template, matches))
+	v := strings.TrimSpace(common.BuildByMatch(template, matches))
 	if v == "" {
 		return ""
 	}

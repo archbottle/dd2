@@ -827,7 +827,14 @@ func (d *DeviceDetector) parseClient(result *ParseResult, ua string, ch *clienth
 			if appName := appHints.GetAppName(appID); appName != "" {
 				result.recordClientParserAttempt(ClientParserMobileApp)
 				result.recordClientParserSuccess(ClientParserMobileApp)
-				setSimpleClientMatch(result, "mobile app", appName, "")
+				// App hints override conflicting UA names, but retain a matching version.
+				version := ""
+				if f, err := d.getMobileAppFactory(); err == nil {
+					if m := f.NewParser(ua).ParseWithScan(scan); m != nil && m.Name == appName {
+						version = m.Version
+					}
+				}
+				setSimpleClientMatch(result, "mobile app", appName, version)
 				return
 			}
 		}

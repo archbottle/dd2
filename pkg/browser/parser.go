@@ -76,7 +76,7 @@ func (p *Parser) Parse() *Match {
 }
 
 func (p *Parser) ParseWithScan(scan *common.Scan) *Match {
-	if p.factory == nil || p.userAgent == "" {
+	if p.factory == nil || (p.userAgent == "" && p.clientHints == nil) {
 		return nil
 	}
 
@@ -297,7 +297,10 @@ func (p *Parser) parseBrowserFromClientHints() *Match {
 func (p *Parser) parseBrowserFromUserAgent(scan *common.Scan) *Match {
 	result := &Match{}
 
-	candidates := p.factory.db.CandidatesForScan(p.userAgent, scan)
+	candidates := p.factory.db.Index.FileCandidates(p.userAgent, scan)
+	if p.factory.db.Mode == common.StrictIndex {
+		candidates = p.factory.db.CandidatesForScan(p.userAgent, scan)
+	}
 	var matchedEntry *Entry
 	var matches []string
 
@@ -314,24 +317,6 @@ func (p *Parser) parseBrowserFromUserAgent(scan *common.Scan) *Match {
 		matches = m
 		matchedEntry = e
 		break
-	}
-
-	// Fallback scan in compatibility mode
-	if matchedEntry == nil && p.factory.db != nil && p.factory.db.Index != nil && p.factory.db.Mode == common.Compatibility {
-		for _, e := range p.factory.patterns {
-			if e == nil || e.compiled == nil {
-				continue
-			}
-
-			m, err := e.compiled.FindStringSubmatch(p.userAgent)
-			if err != nil || len(m) == 0 {
-				continue
-			}
-
-			matches = m
-			matchedEntry = e
-			break
-		}
 	}
 
 	if matchedEntry == nil {

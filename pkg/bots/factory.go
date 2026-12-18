@@ -13,7 +13,6 @@ import (
 // Thread-safe for concurrent use - create once, use from multiple goroutines.
 type ParserFactory struct {
 	regexes []BotEntry
-	filter  bool
 
 	// Keyword index for fast candidate lookup
 	index *common.PatternIndex[*BotEntry]
@@ -41,7 +40,6 @@ func NewParserFactory(opts ...common.FactoryOption) (*ParserFactory, error) {
 
 	f := &ParserFactory{
 		regexes:  entries,
-		filter:   cfg.CandidateMode == common.CompiledCompatibility,
 		compiled: make(map[string]common.UniversalRegexSubmatch),
 	}
 

@@ -42,7 +42,7 @@ func TestGeneratedFilter(t *testing.T) {
 	db, err = LoadDatabase(data.Bytes())
 	require.NoError(t, err)
 	_, _, err = build(db, rules[1:])
-	require.ErrorContains(t, err, "go generate")
+	require.ErrorIs(t, err, ErrStaleDatabase)
 }
 
 func TestGeneratedCaptures(t *testing.T) {

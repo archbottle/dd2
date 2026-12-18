@@ -107,6 +107,8 @@ type DeviceDetector struct {
 	factoryOpts []common.FactoryOption
 	shared      *common.SharedMatcher
 	generated   bool
+	matcherData []byte // precompiled database, see WithMatcherDatabase
+	matcherPath string // database cache file, see WithMatcherFile
 }
 
 // Option configures the DeviceDetector.
@@ -243,13 +245,33 @@ func WithFactoryOptions(opts ...common.FactoryOption) Option {
 
 // New loads parsers lazily unless a shared matcher needs their indexes.
 func New(opts ...Option) (*DeviceDetector, error) {
+	d, err := newDetector(opts)
+	if !errors.Is(err, common.ErrStaleDatabase) {
+		return d, err
+	}
+	// A cache file written by another dd2 version is rebuilt, never trusted.
+	probe := &DeviceDetector{}
+	for _, opt := range opts {
+		opt(probe)
+	}
+	if probe.matcherPath == "" || probe.matcherData != nil {
+		return nil, err
+	}
+	data, cerr := writeMatcherFile(probe.matcherPath)
+	if cerr != nil {
+		return nil, errors.Join(err, cerr)
+	}
+	return newDetector(append(opts[:len(opts):len(opts)], WithMatcherDatabase(data)))
+}
+
+func newDetector(opts []Option) (*DeviceDetector, error) {
 	d := &DeviceDetector{clientParserGating: ClientParserGatingExactOnly}
 	for _, opt := range opts {
 		opt(d)
 	}
 	if d.shared != nil {
 		if d.generated {
-			db, err := common.LoadDatabase(generatedRules)
+			db, err := d.loadMatcherDatabase()
 			if err != nil {
 				return nil, err
 			}
